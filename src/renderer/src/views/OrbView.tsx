@@ -407,34 +407,34 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
       }`}
     >
       {showDockedPeek ? (
-        /* DOCKED RIGHT-EDGE PEEK: Half-tucked animated logo on the right edge of the screen */
+        /* DOCKED RIGHT-EDGE PEEK: Clearly visible animated logo peeking from right edge */
         <button
           type="button"
           data-interactive="true"
           onPointerDown={startPointerDrag}
           onClick={handlePeekClick}
           title="Click to open DOIT · Hold & drag to reposition"
-          className="group relative mt-10 flex items-center justify-center cursor-pointer bg-transparent border-0 outline-none select-none"
+          className="group relative mt-10 flex items-center justify-center cursor-pointer border-0 outline-none select-none rounded-l-full"
           style={{
-            width: '72px',
-            height: '72px',
-            transform: 'translateX(26px) rotate(-14deg)',
+            width: '68px',
+            height: '68px',
+            background: 'rgba(15, 23, 42, 0.72)',
+            backdropFilter: 'blur(16px)',
+            boxShadow: '0 8px 28px rgba(0, 0, 0, 0.42), inset 1px 1px 0 rgba(255, 255, 255, 0.18)',
+            borderLeft: '1px solid rgba(255, 255, 255, 0.16)',
+            borderTop: '1px solid rgba(255, 255, 255, 0.16)',
+            borderBottom: '1px solid rgba(255, 255, 255, 0.16)',
+            transform: 'translateX(12px) rotate(-8deg)',
             transition: 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)'
           }}
           onMouseEnter={(e) => {
-            e.currentTarget.style.transform = 'translateX(6px) rotate(-4deg) scale(1.06)'
+            e.currentTarget.style.transform = 'translateX(0px) rotate(0deg) scale(1.05)'
           }}
           onMouseLeave={(e) => {
-            e.currentTarget.style.transform = 'translateX(26px) rotate(-14deg)'
+            e.currentTarget.style.transform = 'translateX(12px) rotate(-8deg)'
           }}
         >
-          <span
-            className="absolute inset-1 rounded-full pointer-events-none opacity-60 group-hover:opacity-100 transition-opacity"
-            style={{
-              background: 'radial-gradient(circle, rgba(226,232,240,0.5) 0%, rgba(56,189,248,0.18) 55%, transparent 75%)'
-            }}
-          />
-          <DoitMark size={50} speaking={false} state="idle" />
+          <DoitMark size={44} speaking={false} state="idle" />
         </button>
       ) : isListening ? (
         /* MIC ACTIVE: ONLY the animated two-color glass logo (drag anywhere, click to stop) */

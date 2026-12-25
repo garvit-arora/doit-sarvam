@@ -112,8 +112,9 @@ export class DoitWindowManager {
     })
     win.setBackgroundColor('#00000000')
     win.setMenuBarVisibility(false)
-    win.setAlwaysOnTop(true, 'floating')
+    win.setAlwaysOnTop(true, 'screen-saver')
     win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+    win.showInactive()
     // Prevent Windows DWM from painting a white/blue caption strip on blur
     win.on('blur', () => {
       if (!win.isDestroyed()) win.setBackgroundColor('#00000000')
