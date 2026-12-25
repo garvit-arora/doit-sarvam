@@ -18,7 +18,7 @@ header{width:100%;max-width:none;height:88px;padding:0 40px;margin:0;display:fle
 .logo{display:flex;align-items:center;width:72px;flex-shrink:0}
 nav{display:flex;align-items:center;justify-content:flex-end;flex:1;position:relative}
 .navitems{position:absolute;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:24px}
-.navitem{position:relative;padding:10px 0}
+.navitem{position:relative;padding:14px 0}
 .navitem>a{display:flex;gap:8px;align-items:center}
 .chevron{width:6px;height:6px;border-bottom:2px solid;border-right:2px solid;transform:rotate(45deg);margin-top:-3px}
 .nav-actions{display:flex;gap:16px}
@@ -27,7 +27,8 @@ nav{display:flex;align-items:center;justify-content:flex-end;flex:1;position:rel
 .light{background:#f6f4f0;color:#171717}
 .small:hover,.pill:hover{filter:brightness(.96);transform:translateY(-1px)}
 .pill:active,.small:active{transform:scale(.97)}
-.dropdown{position:absolute;top:46px;left:-8px;border:1px solid #efeeeb;border-radius:12px;padding:4px;background:white;box-shadow:0 6px 20px #00000014;opacity:0;visibility:hidden;transform:scale(.96);transform-origin:top center;transition:opacity .1s,transform .15s;z-index:10}
+.dropdown{position:absolute;top:100%;left:-8px;border:1px solid #efeeeb;border-radius:12px;padding:4px;background:white;box-shadow:0 6px 20px #00000014;opacity:0;visibility:hidden;transform:scale(.96);transform-origin:top center;transition:opacity .12s,transform .15s;z-index:20}
+.dropdown::before{content:'';position:absolute;top:-14px;left:0;right:0;height:14px}
 .dropdown.open{opacity:1;visibility:visible;transform:scale(1)}
 .dropdown a{display:flex;align-items:center;gap:12px;border-radius:8px;padding:10px 8px;font-size:14px;white-space:nowrap}
 .dropdown a:hover{background:#fbfaf9}
