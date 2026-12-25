@@ -22,8 +22,7 @@
       "output": "release"
     },
     "files": [
-      "out/**/*",
-      "resources/**/*"
+      "out/**/*"
     ],
     "win": {
       "target": [
@@ -34,22 +33,15 @@
           ]
         }
       ],
-      "icon": "resources/logo.png",
-      "artifactName": "Sarvam-Setup-${version}.exe",
+      "artifactName": "DOIT-Setup-${version}.exe",
       "verifyUpdateCodeSignature": false
     },
-    "publish": [
-      {
-        "provider": "generic",
-        "url": "https://releases.houdry.live"
-      }
-    ],
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Sarvam"
+      "shortcutName": "DOIT"
     },
     "appx": {
       "applicationId": "Sarvam",
