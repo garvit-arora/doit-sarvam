@@ -1,0 +1,30 @@
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: #fff;
+  color: #343433;
+  overflow-x: hidden;
+}
+
+.navigation-and-wallet-hero-root,
+.explore-ethereum-root,
+.send-receive-and-swap-root,
+.wallet-capabilities-root,
+.nft-experience-root,
+.watch-wallets-root,
+.understand-wallet-activity-root,
+.wallet-security-root,
+.onboarding-and-wallet-root,
+.latest-from-family-root,
+.details-and-real-time-root,
+.protect-your-assets-root,
+.organise-your-wallet-root,
+.see-everything-clearly-root,
+.friends-of-family-root,
+.frequently-asked-questions-root,
+.explore-family-download-call-root,
+.footer-root {
+  isolation: isolate;
+  position: relative;
+}

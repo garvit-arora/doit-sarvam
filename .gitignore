@@ -11,3 +11,6 @@ website/frontend/dist/
 vektor-credentials.json
 
 third-party/freefall/
+
+website/node_modules/
+website/dist/
