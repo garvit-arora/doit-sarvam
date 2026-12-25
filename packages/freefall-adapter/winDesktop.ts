@@ -64,6 +64,10 @@ public class DoitNative {
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, int dx, int dy, uint dwData, int dwExtraInfo);
   [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+  [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+  [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+  [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 }
 "@
 $ws = New-Object -ComObject WScript.Shell
@@ -118,6 +122,24 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       }
       'hotkey' {
         [System.Windows.Forms.SendKeys]::SendWait([string]$req.keys)
+      }
+      'strip_frame' {
+        $hwnd = [IntPtr][Int64]$req.hwnd
+        # Clear WS_CAPTION (0x00C00000), WS_THICKFRAME (0x00040000), WS_BORDER (0x00800000), WS_DLGFRAME (0x00400000)
+        $GWL_STYLE = -16
+        $style = [DoitNative]::GetWindowLong($hwnd, $GWL_STYLE)
+        $newStyle = $style -band (-bnot 0x00C40000)
+        [DoitNative]::SetWindowLong($hwnd, $GWL_STYLE, $newStyle) | Out-Null
+        # Clear DWM border (34 = DWMWA_BORDER_COLOR, 0xFFFFFFFE = DWMWA_COLOR_NONE)
+        $none = -2
+        [DoitNative]::DwmSetWindowAttribute($hwnd, 34, [ref]$none, 4) | Out-Null
+        # Clear DWM caption color (35 = DWMWA_CAPTION_COLOR)
+        [DoitNative]::DwmSetWindowAttribute($hwnd, 35, [ref]$none, 4) | Out-Null
+        # Disable rounded frame corners (33 = DWMWA_WINDOW_CORNER_PREFERENCE, 1 = DWMWCP_DONOTROUND)
+        $noRound = 1
+        [DoitNative]::DwmSetWindowAttribute($hwnd, 33, [ref]$noRound, 4) | Out-Null
+        # Force DWM frame recalculation (SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED)
+        [DoitNative]::SetWindowPos($hwnd, [IntPtr]::Zero, 0, 0, 0, 0, 0x0027) | Out-Null
       }
       'cursor_pos' {
         $p = New-Object DOIT_POINT
@@ -416,6 +438,19 @@ export async function getCursorPos(): Promise<{ ok: boolean; x: number; y: numbe
     }
   } catch {
     return { ok: false, x: 0, y: 0 }
+  }
+}
+
+/**
+ * Physically strip Windows 11 WS_CAPTION / WS_THICKFRAME / DWM border & caption bar
+ * from a transparent Electron overlay HWND so DWM never paints a white bar on blur.
+ */
+export async function stripWindowChromeWin32(hwnd: number): Promise<void> {
+  if (process.platform !== 'win32' || !hwnd) return
+  try {
+    await worker.call('strip_frame', { hwnd }, 3000)
+  } catch {
+    // ignore
   }
 }
 

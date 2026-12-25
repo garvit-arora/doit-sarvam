@@ -8,6 +8,30 @@
 import { app, BrowserWindow, screen } from 'electron'
 import { existsSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
+import { stripWindowChromeWin32 } from '../../packages/freefall-adapter/winDesktop'
+
+function getNativeHwnd(win: BrowserWindow): number {
+  try {
+    const buf = win.getNativeWindowHandle()
+    if (buf.length >= 8) return Number(buf.readBigUInt64LE(0))
+    if (buf.length >= 4) return buf.readUInt32LE(0)
+  } catch {
+    // ignore
+  }
+  return 0
+}
+
+function applyFramelessOverlayFixes(win: BrowserWindow): void {
+  const run = () => {
+    if (win.isDestroyed()) return
+    const hwnd = getNativeHwnd(win)
+    if (hwnd) void stripWindowChromeWin32(hwnd)
+  }
+  win.once('ready-to-show', run)
+  win.on('show', run)
+  win.on('blur', run)
+  run()
+}
 
 interface OrbPosition {
   x: number
@@ -115,14 +139,8 @@ export class DoitWindowManager {
     win.setMenuBarVisibility(false)
     win.setAlwaysOnTop(true, 'screen-saver')
     win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+    applyFramelessOverlayFixes(win)
     win.showInactive()
-    // Prevent Windows DWM from painting a white/blue caption strip on blur
-    win.on('blur', () => {
-      if (!win.isDestroyed()) win.setBackgroundColor('#00000000')
-    })
-    win.on('focus', () => {
-      if (!win.isDestroyed()) win.setBackgroundColor('#00000000')
-    })
     loadRoute(win, 'orb')
 
     win.on('moved', () => {
@@ -167,6 +185,7 @@ export class DoitWindowManager {
     })
     win.setBackgroundColor('#00000000')
     win.setMenuBarVisibility(false)
+    applyFramelessOverlayFixes(win)
     loadRoute(win, 'tray')
 
     win.on('blur', () => {
@@ -234,6 +253,7 @@ export class DoitWindowManager {
       })
       win.setBackgroundColor('#00000000')
       win.setMenuBarVisibility(false)
+      applyFramelessOverlayFixes(win)
       loadRoute(win, 'approval')
       win.on('close', (e) => {
         if (!this.quitting) {
@@ -283,6 +303,7 @@ export class DoitWindowManager {
       })
       win.setBackgroundColor('#00000000')
       win.setMenuBarVisibility(false)
+      applyFramelessOverlayFixes(win)
       win.setIgnoreMouseEvents(true, { forward: true })
       win.setAlwaysOnTop(true, 'screen-saver')
       if (onReady) {
@@ -324,12 +345,7 @@ export class DoitWindowManager {
       })
       win.setBackgroundColor('#00000000')
       win.setMenuBarVisibility(false)
-      win.on('blur', () => {
-        if (!win.isDestroyed()) win.setBackgroundColor('#00000000')
-      })
-      win.on('focus', () => {
-        if (!win.isDestroyed()) win.setBackgroundColor('#00000000')
-      })
+      applyFramelessOverlayFixes(win)
       loadRoute(win, 'settings')
       win.on('close', (e) => {
         if (!this.quitting) {
