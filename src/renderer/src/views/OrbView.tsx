@@ -34,6 +34,7 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
   const [liveTranscript, setLiveTranscript] = useState('')
   const [isSpeaking, setIsSpeaking] = useState(false)
   const [amp, setAmp] = useState(0)
+  const [docked, setDocked] = useState(true)
 
   const streamRef = useRef<MediaStream | null>(null)
   const audioCtxRef = useRef<AudioContext | null>(null)
@@ -386,16 +387,56 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
     window.DOIT?.stopAll()
   }
 
+  const handlePeekClick = () => {
+    if (dragRef.current.moved) return
+    setDocked(false)
+  }
+
   const statusText =
     state === 'awaiting'
       ? 'Confirm action…'
       : snapshot?.companionLabel || 'Working…'
 
   const logoIsBlue = isSpeaking || state === 'processing' || state === 'executing'
+  const showDockedPeek = docked && !isActive && !showOnboarding && !resultText
 
   return (
-    <div className="w-full h-full flex flex-col items-center pt-3 px-3 gap-2.5 bg-transparent">
-      {isListening ? (
+    <div
+      className={`w-full h-full flex flex-col pt-3 gap-2.5 bg-transparent ${
+        showDockedPeek ? 'items-end justify-start pr-0 overflow-hidden' : 'items-end pr-3'
+      }`}
+    >
+      {showDockedPeek ? (
+        /* DOCKED RIGHT-EDGE PEEK: Half-tucked animated logo on the right edge of the screen */
+        <button
+          type="button"
+          data-interactive="true"
+          onPointerDown={startPointerDrag}
+          onClick={handlePeekClick}
+          title="Click to open DOIT · Hold & drag to reposition"
+          className="group relative mt-10 flex items-center justify-center cursor-pointer bg-transparent border-0 outline-none select-none"
+          style={{
+            width: '72px',
+            height: '72px',
+            transform: 'translateX(26px) rotate(-14deg)',
+            transition: 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)'
+          }}
+          onMouseEnter={(e) => {
+            e.currentTarget.style.transform = 'translateX(6px) rotate(-4deg) scale(1.06)'
+          }}
+          onMouseLeave={(e) => {
+            e.currentTarget.style.transform = 'translateX(26px) rotate(-14deg)'
+          }}
+        >
+          <span
+            className="absolute inset-1 rounded-full pointer-events-none opacity-60 group-hover:opacity-100 transition-opacity"
+            style={{
+              background: 'radial-gradient(circle, rgba(226,232,240,0.5) 0%, rgba(56,189,248,0.18) 55%, transparent 75%)'
+            }}
+          />
+          <DoitMark size={50} speaking={false} state="idle" />
+        </button>
+      ) : isListening ? (
         /* MIC ACTIVE: ONLY the animated two-color glass logo (drag anywhere, click to stop) */
         <div
           data-interactive="true"
@@ -521,8 +562,11 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
 
             <button
               type="button"
-              onClick={() => window.DOIT?.quit()}
-              title="Quit DOIT"
+              onClick={() => {
+                setShowVoiceTip(false)
+                setDocked(true)
+              }}
+              title="Dock back to right edge (Quit from system tray)"
               className="absolute -top-2 -right-2 w-[20px] h-[20px] rounded-full bg-[#3a3b40] hover:bg-[#4c4d54] border border-white/15 flex items-center justify-center text-[#d8d9de] cursor-pointer"
             >
               <X className="w-[11px] h-[11px]" />
