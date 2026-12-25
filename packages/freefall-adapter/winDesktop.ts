@@ -43,7 +43,27 @@ const APP_ALLOWLIST: Record<string, string> = {
   settings: 'ms-settings:',
   word: 'winword',
   excel: 'excel',
-  powerpoint: 'powerpnt'
+  powerpoint: 'powerpnt',
+  outlook: 'outlook',
+  teams: 'ms-teams:',
+  whatsapp: 'whatsapp:',
+  spotify: 'spotify:',
+  discord: 'discord:',
+  slack: 'slack:',
+  firefox: 'firefox',
+  brave: 'brave',
+  vlc: 'vlc',
+  telegram: 'tg:',
+  notion: 'notion:',
+  figma: 'figma:',
+  postman: 'postman',
+  photos: 'ms-photos:',
+  clock: 'ms-clock:',
+  calendar: 'outlookcal:',
+  store: 'ms-windows-store:',
+  taskmgr: 'taskmgr.exe',
+  'task manager': 'taskmgr.exe',
+  snipping: 'ms-screenclip:'
 }
 
 let mouseButtonHeld = false
@@ -57,6 +77,8 @@ using System.Text;
 using System.Runtime.InteropServices;
 public struct DOIT_POINT { public int X; public int Y; }
 public class DoitNative {
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr dpiContext);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int count);
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
@@ -71,6 +93,14 @@ public class DoitNative {
 }
 "@
 $ws = New-Object -ComObject WScript.Shell
+# Enable Per-Monitor DPI Awareness v2 (-4) so CopyFromScreen and SetCursorPos share exact 1:1 physical pixels
+try {
+  if (-not [DoitNative]::SetProcessDpiAwarenessContext([IntPtr](-4))) {
+    [DoitNative]::SetProcessDPIAware() | Out-Null
+  }
+} catch {
+  try { [DoitNative]::SetProcessDPIAware() | Out-Null } catch {}
+}
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 [Console]::InputEncoding = [System.Text.Encoding]::UTF8
 [Console]::Out.WriteLine('{"ready":true}')
@@ -164,6 +194,32 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         Start-Sleep -Milliseconds 15
         [DoitNative]::mouse_event(0x0004, 0, 0, 0, 0)
       }
+      'right_click' {
+        $tx = [int]$req.x
+        $ty = [int]$req.y
+        $steps = [int]$req.steps
+        $delayMs = [int]$req.delayMs
+        $p = New-Object DOIT_POINT
+        [DoitNative]::GetCursorPos([ref]$p) | Out-Null
+        for ($i = 1; $i -le $steps; $i++) {
+          $cx = [int]($p.X + ($tx - $p.X) * ($i / [double]$steps))
+          $cy = [int]($p.Y + ($ty - $p.Y) * ($i / [double]$steps))
+          [DoitNative]::SetCursorPos($cx, $cy) | Out-Null
+          if ($delayMs -gt 0) { Start-Sleep -Milliseconds $delayMs }
+        }
+        [DoitNative]::mouse_event(0x0008, 0, 0, 0, 0)
+        Start-Sleep -Milliseconds 15
+        [DoitNative]::mouse_event(0x0010, 0, 0, 0, 0)
+      }
+      'paste_text' {
+        [System.Windows.Forms.Clipboard]::SetText([string]$req.text)
+        Start-Sleep -Milliseconds 25
+        [System.Windows.Forms.SendKeys]::SendWait('^v')
+        $h = [DoitNative]::GetForegroundWindow()
+        $sb = New-Object System.Text.StringBuilder 256
+        [DoitNative]::GetWindowText($h, $sb, 256) | Out-Null
+        $out.title = $sb.ToString()
+      }
       'drag' {
         $fx = [int]$req.fx; $fy = [int]$req.fy
         $tx = [int]$req.tx; $ty = [int]$req.ty
@@ -200,6 +256,8 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         $g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
         $ms = New-Object System.IO.MemoryStream
         $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+        $out.x = $bounds.X
+        $out.y = $bounds.Y
         $out.width = $bounds.Width
         $out.height = $bounds.Height
         $out.base64Png = [Convert]::ToBase64String($ms.ToArray())
@@ -578,13 +636,16 @@ export async function openUrlInBrowser(url: string): Promise<WinActionResult> {
 export async function typeTextIntoActiveWindow(text: string): Promise<WinActionResult> {
   if (!text) return { ok: false, action: 'type_text', summary: 'Empty text.' }
   try {
-    const segments = splitTextAndControlKeys(text.slice(0, 600))
+    const segments = splitTextAndControlKeys(text.slice(0, 2000))
     let title = ''
     let pressedKeys = 0
     for (const seg of segments) {
       if (seg.kind === 'text') {
-        const keys = escapeSendKeys(seg.value)
-        const res = await worker.call('type', { keys }, 6000)
+        // Use fast Unicode-safe clipboard paste for non-ASCII (Hindi/emojis) or long text (>60 chars)
+        const needsPaste = /[^\x20-\x7E]/.test(seg.value) || seg.value.length > 60
+        const res = needsPaste
+          ? await worker.call('paste_text', { text: seg.value }, 6000)
+          : await worker.call('type', { keys: escapeSendKeys(seg.value) }, 6000)
         if (!res.ok) {
           return { ok: false, action: 'type_text', summary: 'Failed to type text.', error: String(res.error || '') }
         }
@@ -608,6 +669,25 @@ export async function typeTextIntoActiveWindow(text: string): Promise<WinActionR
       ok: false,
       action: 'type_text',
       summary: 'Failed to type text.',
+      error: err instanceof Error ? err.message : String(err)
+    }
+  }
+}
+
+export async function rightClickAtScreenPosition(
+  x: number,
+  y: number,
+  speed: CursorSpeed = 'fast'
+): Promise<WinActionResult> {
+  const { steps, delayMs } = speedToSteps(speed)
+  try {
+    const res = await worker.call('right_click', { x: Math.round(x), y: Math.round(y), steps, delayMs }, 5000)
+    return { ok: Boolean(res.ok), action: 'right_click_at', summary: `Right-clicked at (${Math.round(x)}, ${Math.round(y)}).` }
+  } catch (err) {
+    return {
+      ok: false,
+      action: 'right_click_at',
+      summary: 'Right-click failed.',
       error: err instanceof Error ? err.message : String(err)
     }
   }
@@ -706,6 +786,8 @@ export async function captureScreenBase64Png(bounds?: {
   height: number
 }): Promise<{
   ok: boolean
+  x: number
+  y: number
   width: number
   height: number
   base64Png?: string
@@ -717,10 +799,12 @@ export async function captureScreenBase64Png(bounds?: {
       : { hasBounds: false }
     const res = await worker.call('capture', payload, 10_000)
     if (!res.ok) {
-      return { ok: false, width: 0, height: 0, error: String(res.error || 'Capture failed') }
+      return { ok: false, x: 0, y: 0, width: 0, height: 0, error: String(res.error || 'Capture failed') }
     }
     return {
       ok: true,
+      x: Number(res.x || 0),
+      y: Number(res.y || 0),
       width: Number(res.width || 0),
       height: Number(res.height || 0),
       base64Png: String(res.base64Png || '')
@@ -728,6 +812,8 @@ export async function captureScreenBase64Png(bounds?: {
   } catch (err) {
     return {
       ok: false,
+      x: 0,
+      y: 0,
       width: 0,
       height: 0,
       error: err instanceof Error ? err.message : String(err)

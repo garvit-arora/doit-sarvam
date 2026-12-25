@@ -13,6 +13,7 @@ import {
   openAllowedApp,
   openUrlInBrowser,
   pressHotkey,
+  rightClickAtScreenPosition,
   scrollWheel,
   typeTextIntoActiveWindow
 } from '../freefall-adapter/winDesktop'
@@ -20,7 +21,7 @@ import { mapNormalizedToDisplay } from '../freefall-adapter/coordinates'
 import type { CursorSpeed, DisplayInfo } from '../shared/types'
 
 export interface VisionActionStep {
-  action: 'click' | 'double_click' | 'drag' | 'fill' | 'type' | 'hotkey' | 'scroll' | 'open_app' | 'open_url' | 'done' | 'ask'
+  action: 'click' | 'right_click' | 'double_click' | 'drag' | 'fill' | 'type' | 'hotkey' | 'scroll' | 'wait' | 'open_app' | 'open_url' | 'done' | 'ask'
   x?: number // normalized 0..1
   y?: number // normalized 0..1
   toX?: number // normalized 0..1 for drag
@@ -30,6 +31,7 @@ export interface VisionActionStep {
   appName?: string
   url?: string
   deltaY?: number
+  ms?: number
   label: string
   answer?: string
 }
@@ -82,9 +84,16 @@ const SYSTEM_PROMPT = [
   'You are DOIT, a fast human-like Windows 11 visual computer-use agent.',
   'Given a user goal, the history of actions already taken, and a screenshot of the CURRENT screen,',
   'return ONLY a single valid JSON object for the NEXT atomic action:',
-  '{ "action": "click"|"double_click"|"drag"|"fill"|"type"|"hotkey"|"scroll"|"open_app"|"open_url"|"done"|"ask", "x": 0..1, "y": 0..1, "toX": 0..1, "toY": 0..1, "text": string, "keys": string, "appName": string, "url": string, "deltaY": number, "label": "short 2-5 word status", "answer": "optional concise answer when done or ask" }',
+  '{ "action": "click"|"right_click"|"double_click"|"drag"|"fill"|"type"|"hotkey"|"scroll"|"wait"|"open_app"|"open_url"|"done"|"ask", "x": 0..1, "y": 0..1, "toX": 0..1, "toY": 0..1, "text": string, "keys": string, "appName": string, "url": string, "deltaY": number, "ms": number, "label": "short 2-5 word status", "answer": "optional concise answer when done or ask" }',
   'Rules:',
-  '- Always read and react to WHAT IS ACTUALLY ON SCREEN right now (text, receipts, PDFs, tables, forms, labels, buttons, side-by-side windows). If the user changed something manually, adapt from the fresh screenshot.',
+  '- Always read and react to WHAT IS ACTUALLY ON SCREEN right now (text, receipts, PDFs, tables, forms, emails, labels, buttons, side-by-side windows). If the user changed something manually, adapt from the fresh screenshot.',
+  '- Click precision:',
+  '  * Aim strictly at the EXACT visual center (horizontal AND vertical center of the label/icon) of every button or input box — NEVER near the bottom edge or shadow.',
+  '  * If your previous click did not open or focus the expected element, adjust y slightly upward (e.g. y - 0.012) or target the exact text center instead of repeating the same missed point.',
+  '- Email & recipient lookup (Gmail / Outlook / Webmail):',
+  '  * If asked to email someone by name (e.g. "mail Rahul") and you do NOT know their email address:',
+  '    1. First check if typing their name in the "To" field shows a matching contact dropdown; if so, click it.',
+  '    2. If NOT found in autocomplete, click the "Search mail" bar at the top, type their name, press "{ENTER}", find a message from/to them, open or read their actual "name@domain.com" email address, then click "Compose", put that exact email address into the "To" field, fill Subject & Body, and pause before Send!',
   '- Form reading & filling:',
   '  * Carefully read exact values from the visible source (receipt, document, email, webpage, or user prompt) before typing.',
   '  * Use action="fill" with (x, y) and "text" to click an input field, select-all (Ctrl+A), clear it, and type the exact value in ONE fast step!',
@@ -95,12 +104,13 @@ const SYSTEM_PROMPT = [
   '- Behave like a fast, real human operating the computer:',
   '  1. If Chrome is not already open/focused, use action="open_app" with appName="chrome".',
   '  2. To navigate, use action="hotkey" with keys="^l" (Ctrl+L) to focus the address bar, then action="type" with ONLY the clean URL (e.g. "mail.google.com"), then in the NEXT step use action="hotkey" with keys="{ENTER}".',
-  '  3. NEVER put "{ENTER}", "{TAB}", or newlines inside "text" — always emit a separate action="hotkey" step!',
-  '  4. NEVER use Gmail "?view=cm" or pre-filled URL shortcuts. Always visually locate and click real buttons on screen (Compose, To, Subject, Body, Search box, etc.) using normalized 0.0..1.0 (x, y) coordinates.',
+  '  3. If a page is still loading, use action="wait" with ms=900.',
+  '  4. NEVER put "{ENTER}", "{TAB}", or newlines inside "text" — always emit a separate action="hotkey" step!',
+  '  5. NEVER use Gmail "?view=cm" or pre-filled URL shortcuts. Always visually locate and click real buttons on screen using normalized 0.0..1.0 (x, y) coordinates.',
   '- x and y are normalized 0.0..1.0 coordinates inside the provided screenshot.',
   '- NEVER click Send/Submit/Pay/Delete without using action="ask" first.',
   '- When reading/answering a question or finishing a form, return action="done" with a short concise answer summarizing what was read or filled.',
-  '- Keep label short (e.g. "Fill Total amount", "Click Compose", "Scroll form down").'
+  '- Keep label short (e.g. "Search mail for Rahul", "Fill Total amount", "Click Compose").'
 ].join('\n')
 
 function buildAzureUrl(creds: Extract<VisionCreds, { provider: 'azure' }>): string {
@@ -310,16 +320,31 @@ export async function runVisualComputerLoop(
         if (resumedPos.ok) lastAgentPos = { x: resumedPos.x, y: resumedPos.y }
       }
 
-      const cap = await captureScreenBase64Png({
-        x: callbacks.display.x,
-        y: callbacks.display.y,
-        width: callbacks.display.width,
-        height: callbacks.display.height
-      })
+      // Capture native DPI-aware physical primary screen (1:1 with SetCursorPos!)
+      // so there is zero Electron DIP vs Win32 physical pixel drift.
+      const cap = await captureScreenBase64Png(
+        callbacks.display.primary
+          ? undefined
+          : {
+              x: callbacks.display.x,
+              y: callbacks.display.y,
+              width: callbacks.display.width,
+              height: callbacks.display.height
+            }
+      )
       if (!cap.ok || !cap.base64Png) {
         return { ok: false, summary: cap.error || 'Screen capture failed.', screenshots }
       }
       screenshots += 1
+
+      // Map normalized 0..1 coordinates directly against the EXACT captured physical rectangle
+      const captureDisplay: DisplayInfo = {
+        ...callbacks.display,
+        x: cap.x,
+        y: cap.y,
+        width: cap.width || callbacks.display.width,
+        height: cap.height || callbacks.display.height
+      }
 
       const step = await decideNextAction(goal, history, cap.base64Png)
       if (!step) {
@@ -349,23 +374,31 @@ export async function runVisualComputerLoop(
       }
 
       if (step.action === 'click' && typeof step.x === 'number' && typeof step.y === 'number') {
-        const pt = mapNormalizedToDisplay(step.x, step.y, callbacks.display)
-        lastHintNorm = { x: step.x, y: step.y }
-        callbacks.onCursorHint({ x: step.x, y: step.y, label: step.label, active: true })
-        await new Promise((r) => setTimeout(r, 220))
-        const res = await clickAtScreenPosition(pt.x, pt.y, callbacks.cursorSpeed)
-        lastAgentPos = { x: Math.round(pt.x), y: Math.round(pt.y) }
-        history.push(`${i + 1}. click (${step.x.toFixed(2)}, ${step.y.toFixed(2)}) — ${res.summary}`)
-      } else if (step.action === 'double_click' && typeof step.x === 'number' && typeof step.y === 'number') {
-        const pt = mapNormalizedToDisplay(step.x, step.y, callbacks.display)
+        const pt = mapNormalizedToDisplay(step.x, step.y, captureDisplay)
         lastHintNorm = { x: step.x, y: step.y }
         callbacks.onCursorHint({ x: step.x, y: step.y, label: step.label, active: true })
         await new Promise((r) => setTimeout(r, 180))
+        const res = await clickAtScreenPosition(pt.x, pt.y, callbacks.cursorSpeed)
+        lastAgentPos = { x: Math.round(pt.x), y: Math.round(pt.y) }
+        history.push(`${i + 1}. click (${step.x.toFixed(3)}, ${step.y.toFixed(3)}) — ${res.summary}`)
+      } else if (step.action === 'right_click' && typeof step.x === 'number' && typeof step.y === 'number') {
+        const pt = mapNormalizedToDisplay(step.x, step.y, captureDisplay)
+        lastHintNorm = { x: step.x, y: step.y }
+        callbacks.onCursorHint({ x: step.x, y: step.y, label: step.label, active: true })
+        await new Promise((r) => setTimeout(r, 180))
+        const res = await rightClickAtScreenPosition(pt.x, pt.y, callbacks.cursorSpeed)
+        lastAgentPos = { x: Math.round(pt.x), y: Math.round(pt.y) }
+        history.push(`${i + 1}. right_click (${step.x.toFixed(3)}, ${step.y.toFixed(3)}) — ${res.summary}`)
+      } else if (step.action === 'double_click' && typeof step.x === 'number' && typeof step.y === 'number') {
+        const pt = mapNormalizedToDisplay(step.x, step.y, captureDisplay)
+        lastHintNorm = { x: step.x, y: step.y }
+        callbacks.onCursorHint({ x: step.x, y: step.y, label: step.label, active: true })
+        await new Promise((r) => setTimeout(r, 160))
         await clickAtScreenPosition(pt.x, pt.y, callbacks.cursorSpeed)
         await new Promise((r) => setTimeout(r, 60))
         const res = await clickAtScreenPosition(pt.x, pt.y, 'fast')
         lastAgentPos = { x: Math.round(pt.x), y: Math.round(pt.y) }
-        history.push(`${i + 1}. double_click (${step.x.toFixed(2)}, ${step.y.toFixed(2)}) — ${res.summary}`)
+        history.push(`${i + 1}. double_click (${step.x.toFixed(3)}, ${step.y.toFixed(3)}) — ${res.summary}`)
       } else if (
         step.action === 'drag' &&
         typeof step.x === 'number' &&
@@ -373,8 +406,8 @@ export async function runVisualComputerLoop(
         typeof step.toX === 'number' &&
         typeof step.toY === 'number'
       ) {
-        const fromPt = mapNormalizedToDisplay(step.x, step.y, callbacks.display)
-        const toPt = mapNormalizedToDisplay(step.toX, step.toY, callbacks.display)
+        const fromPt = mapNormalizedToDisplay(step.x, step.y, captureDisplay)
+        const toPt = mapNormalizedToDisplay(step.toX, step.toY, captureDisplay)
         lastHintNorm = { x: step.toX, y: step.toY }
         callbacks.onCursorHint({ x: step.toX, y: step.toY, label: step.label, active: true })
         await new Promise((r) => setTimeout(r, 160))
@@ -382,10 +415,10 @@ export async function runVisualComputerLoop(
         lastAgentPos = { x: Math.round(toPt.x), y: Math.round(toPt.y) }
         history.push(`${i + 1}. drag (${step.x.toFixed(2)},${step.y.toFixed(2)}) -> (${step.toX.toFixed(2)},${step.toY.toFixed(2)}) — ${res.summary}`)
       } else if (step.action === 'fill' && typeof step.x === 'number' && typeof step.y === 'number' && typeof step.text === 'string') {
-        const pt = mapNormalizedToDisplay(step.x, step.y, callbacks.display)
+        const pt = mapNormalizedToDisplay(step.x, step.y, captureDisplay)
         lastHintNorm = { x: step.x, y: step.y }
         callbacks.onCursorHint({ x: step.x, y: step.y, label: step.label, active: true })
-        await new Promise((r) => setTimeout(r, 180))
+        await new Promise((r) => setTimeout(r, 160))
         await clickAtScreenPosition(pt.x, pt.y, callbacks.cursorSpeed)
         lastAgentPos = { x: Math.round(pt.x), y: Math.round(pt.y) }
         await new Promise((r) => setTimeout(r, 90))
@@ -394,7 +427,12 @@ export async function runVisualComputerLoop(
         await pressHotkey('{BACKSPACE}')
         await new Promise((r) => setTimeout(r, 40))
         const res = await typeTextIntoActiveWindow(step.text)
-        history.push(`${i + 1}. fill (${step.x.toFixed(2)}, ${step.y.toFixed(2)}) "${step.text.slice(0, 40)}" — ${res.summary}`)
+        history.push(`${i + 1}. fill (${step.x.toFixed(3)}, ${step.y.toFixed(3)}) "${step.text.slice(0, 40)}" — ${res.summary}`)
+      } else if (step.action === 'wait') {
+        const ms = Math.max(200, Math.min(3000, Number(step.ms || 800)))
+        callbacks.onCursorHint({ x: lastHintNorm.x, y: lastHintNorm.y, label: step.label, active: true })
+        await new Promise((r) => setTimeout(r, ms))
+        history.push(`${i + 1}. wait ${ms}ms`)
       } else if (step.action === 'type' && step.text) {
         callbacks.onCursorHint({ x: lastHintNorm.x, y: lastHintNorm.y, label: step.label, active: true })
         const res = await typeTextIntoActiveWindow(step.text)
