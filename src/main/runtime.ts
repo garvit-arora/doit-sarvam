@@ -481,7 +481,10 @@ export class DoitRuntime {
       this.clearAnnotations()
       return this.getSnapshot()
     })
-    ipcMain.handle('doit:openSettings', () => this.windows.openSettingsWindow())
+    ipcMain.handle('doit:openSettings', () => {
+      this.windows.openSettingsWindow()
+      return true
+    })
     ipcMain.handle('doit:hideSettings', () => this.windows.settingsWin?.hide())
     ipcMain.handle('doit:hideTray', () => this.windows.trayWin?.hide())
     ipcMain.handle('doit:quit', () => {
