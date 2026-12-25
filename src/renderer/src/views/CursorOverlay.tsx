@@ -127,7 +127,13 @@ export const CursorOverlay: React.FC<CursorOverlayProps> = ({ snapshot }) => {
             </svg>
           </div>
 
-          <div className="skydive-status-pill px-2.5 py-1 rounded-full text-[11.5px] font-medium text-[#f8fafc] whitespace-nowrap mt-1">
+          <div
+            className="px-2.5 py-1 rounded-full text-[11.5px] font-medium text-white whitespace-nowrap mt-1 shadow-xl"
+            style={{
+              backgroundColor: '#000000',
+              border: '1px solid rgba(255, 255, 255, 0.14)'
+            }}
+          >
             {target.label}
           </div>
         </div>

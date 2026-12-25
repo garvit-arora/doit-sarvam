@@ -4,13 +4,23 @@ import { PokeballMark } from '../components/PokeballMark'
 import pikachuGif from '../assets/pokemon/pikachu.gif'
 import gengarGif from '../assets/pokemon/gengar.gif'
 import eeveeGif from '../assets/pokemon/eevee.gif'
+import charizardGif from '../assets/pokemon/charizard.gif'
+import bulbasaurGif from '../assets/pokemon/bulbasaur.gif'
+import squirtleGif from '../assets/pokemon/squirtle.gif'
+import lucarioGif from '../assets/pokemon/lucario.gif'
+import snorlaxGif from '../assets/pokemon/snorlax.gif'
 import { AdaptiveVad, analyzeFrequencyBins } from '../lib/voiceVad'
 import type { RuntimeSnapshot } from '../../../../packages/shared/types'
 
 const POKEMON_BUDDIES = [
   { name: 'Pikachu', src: pikachuGif },
   { name: 'Eevee', src: eeveeGif },
-  { name: 'Gengar', src: gengarGif }
+  { name: 'Gengar', src: gengarGif },
+  { name: 'Charizard', src: charizardGif },
+  { name: 'Bulbasaur', src: bulbasaurGif },
+  { name: 'Squirtle', src: squirtleGif },
+  { name: 'Lucario', src: lucarioGif },
+  { name: 'Snorlax', src: snorlaxGif }
 ]
 
 interface OrbViewProps {
@@ -601,7 +611,13 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
             <PokeballMark size={30} speaking={logoIsBlue} />
           </div>
 
-          <div className="skydive-status-pill h-[36px] pl-3.5 pr-1.5 rounded-full flex items-center gap-2.5">
+          <div
+            className="h-[36px] pl-3.5 pr-1.5 rounded-full flex items-center gap-2.5 shadow-xl"
+            style={{
+              backgroundColor: '#000000',
+              border: '1px solid rgba(255, 255, 255, 0.14)'
+            }}
+          >
             <span
               className="w-[7px] h-[7px] rounded-full transition-colors duration-150 shrink-0"
               style={{ backgroundColor: logoIsBlue ? '#38bdf8' : '#e2e8f0' }}
@@ -812,6 +828,7 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
             Default buddy
           </div>
 
+          <div className="max-h-[196px] overflow-y-auto pr-0.5 space-y-0.5">
           {POKEMON_BUDDIES.map((b, i) => {
             const active = i === buddyIdx
             return (
@@ -838,6 +855,7 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
               </button>
             )
           })}
+          </div>
 
           <div className="my-1.5 h-px bg-white/[0.10]" />
           <button

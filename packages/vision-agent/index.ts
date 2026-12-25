@@ -8,6 +8,7 @@
 import {
   captureScreenBase64Png,
   clickAtScreenPosition,
+  dragOnScreen,
   getCursorPos,
   openAllowedApp,
   openUrlInBrowser,
@@ -19,9 +20,11 @@ import { mapNormalizedToDisplay } from '../freefall-adapter/coordinates'
 import type { CursorSpeed, DisplayInfo } from '../shared/types'
 
 export interface VisionActionStep {
-  action: 'click' | 'fill' | 'type' | 'hotkey' | 'scroll' | 'open_app' | 'open_url' | 'done' | 'ask'
+  action: 'click' | 'double_click' | 'drag' | 'fill' | 'type' | 'hotkey' | 'scroll' | 'open_app' | 'open_url' | 'done' | 'ask'
   x?: number // normalized 0..1
   y?: number // normalized 0..1
+  toX?: number // normalized 0..1 for drag
+  toY?: number // normalized 0..1 for drag
   text?: string
   keys?: string
   appName?: string
@@ -79,7 +82,7 @@ const SYSTEM_PROMPT = [
   'You are DOIT, a fast human-like Windows 11 visual computer-use agent.',
   'Given a user goal, the history of actions already taken, and a screenshot of the CURRENT screen,',
   'return ONLY a single valid JSON object for the NEXT atomic action:',
-  '{ "action": "click"|"fill"|"type"|"hotkey"|"scroll"|"open_app"|"open_url"|"done"|"ask", "x": 0..1, "y": 0..1, "text": string, "keys": string, "appName": string, "url": string, "deltaY": number, "label": "short 2-5 word status", "answer": "optional concise answer when done or ask" }',
+  '{ "action": "click"|"double_click"|"drag"|"fill"|"type"|"hotkey"|"scroll"|"open_app"|"open_url"|"done"|"ask", "x": 0..1, "y": 0..1, "toX": 0..1, "toY": 0..1, "text": string, "keys": string, "appName": string, "url": string, "deltaY": number, "label": "short 2-5 word status", "answer": "optional concise answer when done or ask" }',
   'Rules:',
   '- Always read and react to WHAT IS ACTUALLY ON SCREEN right now (text, receipts, PDFs, tables, forms, labels, buttons, side-by-side windows). If the user changed something manually, adapt from the fresh screenshot.',
   '- Form reading & filling:',
@@ -353,6 +356,31 @@ export async function runVisualComputerLoop(
         const res = await clickAtScreenPosition(pt.x, pt.y, callbacks.cursorSpeed)
         lastAgentPos = { x: Math.round(pt.x), y: Math.round(pt.y) }
         history.push(`${i + 1}. click (${step.x.toFixed(2)}, ${step.y.toFixed(2)}) — ${res.summary}`)
+      } else if (step.action === 'double_click' && typeof step.x === 'number' && typeof step.y === 'number') {
+        const pt = mapNormalizedToDisplay(step.x, step.y, callbacks.display)
+        lastHintNorm = { x: step.x, y: step.y }
+        callbacks.onCursorHint({ x: step.x, y: step.y, label: step.label, active: true })
+        await new Promise((r) => setTimeout(r, 180))
+        await clickAtScreenPosition(pt.x, pt.y, callbacks.cursorSpeed)
+        await new Promise((r) => setTimeout(r, 60))
+        const res = await clickAtScreenPosition(pt.x, pt.y, 'fast')
+        lastAgentPos = { x: Math.round(pt.x), y: Math.round(pt.y) }
+        history.push(`${i + 1}. double_click (${step.x.toFixed(2)}, ${step.y.toFixed(2)}) — ${res.summary}`)
+      } else if (
+        step.action === 'drag' &&
+        typeof step.x === 'number' &&
+        typeof step.y === 'number' &&
+        typeof step.toX === 'number' &&
+        typeof step.toY === 'number'
+      ) {
+        const fromPt = mapNormalizedToDisplay(step.x, step.y, callbacks.display)
+        const toPt = mapNormalizedToDisplay(step.toX, step.toY, callbacks.display)
+        lastHintNorm = { x: step.toX, y: step.toY }
+        callbacks.onCursorHint({ x: step.toX, y: step.toY, label: step.label, active: true })
+        await new Promise((r) => setTimeout(r, 160))
+        const res = await dragOnScreen(fromPt.x, fromPt.y, toPt.x, toPt.y, callbacks.cursorSpeed)
+        lastAgentPos = { x: Math.round(toPt.x), y: Math.round(toPt.y) }
+        history.push(`${i + 1}. drag (${step.x.toFixed(2)},${step.y.toFixed(2)}) -> (${step.toX.toFixed(2)},${step.toY.toFixed(2)}) — ${res.summary}`)
       } else if (step.action === 'fill' && typeof step.x === 'number' && typeof step.y === 'number' && typeof step.text === 'string') {
         const pt = mapNormalizedToDisplay(step.x, step.y, callbacks.display)
         lastHintNorm = { x: step.x, y: step.y }

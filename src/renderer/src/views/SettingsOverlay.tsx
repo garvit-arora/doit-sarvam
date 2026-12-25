@@ -183,6 +183,28 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ snapshot }) =>
               Clear stored memory
             </button>
           </section>
+
+          <div className="h-px bg-white/[0.07]" />
+
+          {/* Keyboard Shortcuts */}
+          <section className="space-y-2 pb-1">
+            <div className="text-[10.5px] font-medium uppercase tracking-[0.08em] text-white/40">
+              Shortcuts
+            </div>
+            {[
+              ['Voice toggle', 'Ctrl+Shift+Space'],
+              ['Tasks & modes', 'Ctrl+Shift+D'],
+              ['Settings', 'Ctrl+Shift+,'],
+              ['Emergency stop', 'Ctrl+Shift+X']
+            ].map(([label, keys]) => (
+              <div key={keys} className="flex items-center justify-between text-[11.5px]">
+                <span className="text-white/70">{label}</span>
+                <kbd className="px-2 py-0.5 rounded-[6px] bg-white/[0.07] border border-white/[0.10] font-mono text-[10.5px] text-white/85">
+                  {keys}
+                </kbd>
+              </div>
+            ))}
+          </section>
         </div>
       </div>
     </div>

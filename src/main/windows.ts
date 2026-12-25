@@ -148,19 +148,25 @@ export class DoitWindowManager {
       height: 510,
       show: false,
       title: '',
+      type: 'toolbar',
       frame: false,
       thickFrame: false,
+      titleBarOverlay: false,
       roundedCorners: false,
       autoHideMenuBar: true,
       transparent: true,
       resizable: false,
+      maximizable: false,
+      minimizable: false,
+      fullscreenable: false,
       skipTaskbar: true,
       alwaysOnTop: true,
       hasShadow: false,
       backgroundColor: '#00000000',
       webPreferences: this.commonWebPrefs()
     })
-    tryApplyAcrylic(win)
+    win.setBackgroundColor('#00000000')
+    win.setMenuBarVisibility(false)
     loadRoute(win, 'tray')
 
     win.on('blur', () => {
@@ -204,19 +210,30 @@ export class DoitWindowManager {
     if (!this.approvalWin || this.approvalWin.isDestroyed()) {
       const display = screen.getPrimaryDisplay().workArea
       const win = new BrowserWindow({
+        title: '',
+        type: 'toolbar',
         width: 470,
         height: 78,
         x: Math.round(display.x + (display.width - 470) / 2),
         y: Math.round(display.y + display.height - 130),
         frame: false,
+        thickFrame: false,
+        titleBarOverlay: false,
+        roundedCorners: false,
+        autoHideMenuBar: true,
+        hasShadow: false,
         transparent: true,
         resizable: false,
+        maximizable: false,
+        minimizable: false,
+        fullscreenable: false,
         skipTaskbar: true,
         alwaysOnTop: true,
         backgroundColor: '#00000000',
         webPreferences: this.commonWebPrefs()
       })
-      tryApplyAcrylic(win)
+      win.setBackgroundColor('#00000000')
+      win.setMenuBarVisibility(false)
       loadRoute(win, 'approval')
       win.on('close', (e) => {
         if (!this.quitting) {
@@ -241,19 +258,31 @@ export class DoitWindowManager {
     if (!this.cursorWin || this.cursorWin.isDestroyed()) {
       const primary = screen.getPrimaryDisplay().bounds
       const win = new BrowserWindow({
+        title: '',
+        type: 'toolbar',
         x: primary.x,
         y: primary.y,
         width: primary.width,
         height: primary.height,
         frame: false,
+        thickFrame: false,
+        titleBarOverlay: false,
+        roundedCorners: false,
+        autoHideMenuBar: true,
+        hasShadow: false,
         transparent: true,
         resizable: false,
+        maximizable: false,
+        minimizable: false,
+        fullscreenable: false,
         skipTaskbar: true,
         alwaysOnTop: true,
         focusable: false,
         backgroundColor: '#00000000',
         webPreferences: this.commonWebPrefs()
       })
+      win.setBackgroundColor('#00000000')
+      win.setMenuBarVisibility(false)
       win.setIgnoreMouseEvents(true, { forward: true })
       win.setAlwaysOnTop(true, 'screen-saver')
       if (onReady) {
