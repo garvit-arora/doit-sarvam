@@ -167,17 +167,16 @@
   <section id="install" class="section wrap">
     <div class="section-head">
       <h2>Quick <em>start</em></h2>
-      <p>Developer-managed API keys stay outside the renderer and installers. Users never need to enter a Sarvam key in the app.</p>
+      <p><strong>No API key required for users.</strong> DOIT connects through Genome Labs' managed gateway so users never have to create an account or paste a Sarvam key. Only contributors running from source configure <code>.env</code> locally.</p>
     </div>
 
     <div class="grid-2">
       <article class="card">
-        <h3>Windows 11 (x64)<span class="badge-live">Primary</span></h3>
-        <p>Clone the repo, configure <code>.env</code>, and launch the floating system-tray companion directly from source:</p>
+        <h3>Windows 11 (x64)<span class="badge-live">Zero setup</span></h3>
+        <p>Launch the pre-provisioned floating companion on Windows — microphone and screen consent are requested once on first run. Contributors running from source:</p>
         <pre class="code-block"><code>git clone https://github.com/garvit-arora/doit-sarvam.git
 cd doit-sarvam
 npm install
-# Fill SARVAM_API_KEY (+ Azure OpenAI or Gemini) in .env
 npm run dev</code></pre>
       </article>
       <article class="card">
@@ -206,8 +205,8 @@ Ctrl + Shift + ,       Settings &amp; memory controls</code></pre>
         <p>No. It launches directly into the Windows system tray with a floating frosted-glass <code>Control computer</code> pill. Click the mic and it collapses to just the animated two-color logo (whitish glass idle, bluish glass speaking). Transparent areas outside the pill are click-through.</p>
       </details>
       <details class="faq-item">
-        <summary>How do I switch vision to Azure OpenAI gpt-6.2-sol?</summary>
-        <p>Set <code>AZURE_OPENAI_API_KEY</code>, <code>AZURE_OPENAI_ENDPOINT</code>, and <code>AZURE_OPENAI_DEPLOYMENT=gpt-6.2-sol</code> in <code>.env</code> and restart DOIT. It automatically prioritizes Azure OpenAI over Gemini and Anthropic.</p>
+        <summary>Do I need to enter an API key?</summary>
+        <p>No. DOIT comes ready to use with developer-managed AI access routed through the authenticated gateway (<code>apps/gateway/server.ts</code>) with rate limits and usage quotas. Raw master keys are never embedded inside the desktop app or renderer.</p>
       </details>
       <details class="faq-item">
         <summary>How does interruption work?</summary>
