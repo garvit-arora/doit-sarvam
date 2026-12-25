@@ -192,7 +192,7 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ snapshot }) =>
               Shortcuts
             </div>
             {[
-              ['Voice toggle', 'Ctrl+Shift+Space'],
+              ['Voice toggle', 'Copilot / Ctrl+Shift+Space'],
               ['Tasks & modes', 'Ctrl+Shift+D'],
               ['Settings', 'Ctrl+Shift+,'],
               ['Emergency stop', 'Ctrl+Shift+X']

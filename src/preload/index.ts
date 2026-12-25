@@ -38,6 +38,14 @@ const api = {
     const listener = (_: Electron.IpcRendererEvent, payload: unknown) => cb(payload)
     ipcRenderer.on('doit:snapshot', listener)
     return () => ipcRenderer.removeListener('doit:snapshot', listener)
+  },
+  onSpeakAudio: (cb: (payload: { audioBase64: string; mimeType: string; text: string }) => void) => {
+    const listener = (
+      _: Electron.IpcRendererEvent,
+      payload: { audioBase64: string; mimeType: string; text: string }
+    ) => cb(payload)
+    ipcRenderer.on('doit:speakAudio', listener)
+    return () => ipcRenderer.removeListener('doit:speakAudio', listener)
   }
 }
 

@@ -271,32 +271,81 @@ export class DoitRuntime {
     }
   }
 
+  private async speakReply(text: string): Promise<void> {
+    const clean = text.trim().slice(0, 320)
+    if (!clean || this.sarvam.getConnectionState() !== 'connected') return
+    try {
+      const tts = await this.sarvam.speak(clean, { language: 'en-IN' })
+      if (tts.base64Wav) {
+        this.windows.broadcast('doit:speakAudio', {
+          audioBase64: tts.base64Wav,
+          mimeType: 'audio/wav',
+          text: clean
+        })
+      }
+    } catch {
+      // TTS is best-effort; never fail a task if audio synthesis hiccups
+    }
+  }
+
   private async drainTaskQueue(): Promise<void> {
     this.queueRunning = true
+    const DOIT_SYSTEM_PROMPT = [
+      'You are DOIT, a fast, friendly, knowledgeable voice-first Windows desktop companion built by Genome Labs and powered by Sarvam AI (Saaras v4, Sarvam 105B, Bulbul v3).',
+      'You can operate the user’s Windows desktop (open apps, click buttons on screen, play videos on the current page, search Gmail for recipients and compose emails, fill forms, scroll, type in English/Hindi/Hinglish) and answer general knowledge, coding, science, math, and everyday questions.',
+      'Reply warmly and concisely in 1-2 natural spoken sentences (plain text, no markdown, no bullet lists). Match the user’s language (English, Hindi, or Hinglish).'
+    ].join(' ')
+
     try {
       while (this.taskQueue.length > 0) {
         const next = this.taskQueue.shift()!
         const lower = next.text.toLowerCase().trim()
+
+        // 1. Friendly greetings & small-talk ("hello", "hi", "hey", "namaste", "kaise ho", "who are you")
+        // Speak hello back naturally via Bulbul TTS and stay ready for tasks — NEVER pop up a nagging chat box!
+        const isGreeting =
+          /^(hi+|hello+|hey+|hii+|heyy+|yo+|namaste|namaskar|hola|good\s+(morning|afternoon|evening)|sup|what'?s\s+up|kaise\s+ho|kya\s+haal(\s+hai)?|how\s+are\s+you|who\s+are\s+you|what\s+can\s+you\s+do)[!?. ]*$/i.test(
+            lower
+          )
+        if (isGreeting) {
+          let reply = 'Hey! I am DOIT. Tell me what work I can get done for you!'
+          if (this.sarvam.getConnectionState() === 'connected') {
+            try {
+              const ans = await this.sarvam.chat(
+                [
+                  { role: 'system', content: DOIT_SYSTEM_PROMPT },
+                  { role: 'user', content: next.text }
+                ],
+                { fast: true, maxTokens: 120, temperature: 0.45 }
+              )
+              if (ans.content.trim()) reply = ans.content.trim()
+            } catch {
+              // keep friendly fallback
+            }
+          }
+          this.setCompanion('processing', reply.slice(0, 42))
+          void this.speakReply(reply)
+          continue
+        }
+
         const isAction =
-          /\b(start\s*menu|open\s+|launch\s+|start\s+|type\s+|write\s+|search\s+|google\s+|youtube|assignment|deadline|organize|sort|screenshot|observe\s+screen|capture\s+screen|screen\s+dekho|on\s+my\s+screen|analyze\s+screen|analyse\s+screen)\b/.test(
+          /\b(start\s*menu|open\s+|launch\s+|start\s+|play\s+|click\s+|press\s+|scroll\s+|fill\s+|type\s+|write\s+|mail\s+|email\s+|gmail|search\s+|google\s+|youtube|assignment|deadline|organize|sort|screenshot|observe\s+screen|capture\s+screen|screen\s+dekho|on\s+my\s+screen|analyze\s+screen|analyse\s+screen|first\s+video|second\s+video)\b/.test(
             lower
           )
         const isQuestion =
           !isAction &&
           (lower.endsWith('?') ||
-            /\b(what|why|how|who|when|where|explain|tell me|define|summarize|compare|help)\b/.test(lower))
+            /\b(what|why|how|who|when|where|explain|tell me|define|summarize|compare|help|capital|meaning|difference|calculate|convert|kya|kyun|kaise|kaun|batao)\b/.test(
+              lower
+            ))
 
-        // Direct fast answer via live Sarvam 105B when user asks a question
+        // 2. Knowledgeable fast Q&A via live Sarvam 105B + spoken Bulbul voice reply
         if (isQuestion && this.sarvam.getConnectionState() === 'connected') {
           this.setCompanion('processing', 'Thinking…')
           try {
             const ans = await this.sarvam.chat(
               [
-                {
-                  role: 'system',
-                  content:
-                    'You are DOIT. Answer concisely in 2-4 crisp sentences. Plain text only, no markdown headers.'
-                },
+                { role: 'system', content: DOIT_SYSTEM_PROMPT },
                 { role: 'user', content: next.text }
               ],
               { fast: true, maxTokens: 512, temperature: 0.3 }
@@ -326,9 +375,10 @@ export class DoitRuntime {
               routeHistory: [],
               metrics: { modelCalls: 1, screenshots: 0, durationMs: 0, interventions: 0 }
             }
-            // Push directly so OrbView displays the pure-black result card
+            // Push directly so OrbView displays the pure-black result card AND speaks the answer aloud
             this.taskEngine.recordCompletedTask(qTask)
             this.emitSnapshot()
+            void this.speakReply(ans.content)
             continue
           } catch {
             // Fall through to standard task pipeline if API error occurs
@@ -369,7 +419,8 @@ export class DoitRuntime {
       const res = await this.sarvam.transcribe(buf, mimeType)
       console.log(`[DOIT STT] saaras:v4 (${res.languageCode}): "${res.transcript}"`)
       if (res.transcript) {
-        await this.submitIntent(res.transcript, 'voice')
+        // Fire concurrently so mic can keep listening without blocking on full task execution
+        void this.submitIntent(res.transcript, 'voice')
         return { transcript: res.transcript, live: true }
       }
       this.setCompanion('idle', 'Ready')

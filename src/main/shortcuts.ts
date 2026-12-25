@@ -4,7 +4,7 @@ import { globalShortcut } from 'electron'
 import type { ShortcutConfig } from '../../packages/shared/types'
 
 export const DEFAULT_SHORTCUTS: ShortcutConfig = {
-  activateVoice: 'CommandOrControl+Shift+Space',
+  activateVoice: 'Super+Shift+F23',
   emergencyStop: 'CommandOrControl+Shift+X',
   openTasks: 'CommandOrControl+Shift+D',
   openSettings: 'CommandOrControl+Shift+,'
@@ -41,6 +41,15 @@ export function registerDoitShortcuts(
       }
     } catch (err) {
       errors[key] = err instanceof Error ? err.message : `Invalid shortcut: ${accelerator}`
+    }
+  }
+
+  // Always also bind Ctrl+Shift+Space as a reliable backup alongside the Windows Copilot key (Super+Shift+F23)
+  if (config.activateVoice !== 'CommandOrControl+Shift+Space') {
+    try {
+      globalShortcut.register('CommandOrControl+Shift+Space', actions.activateVoice)
+    } catch {
+      // ignore if already taken
     }
   }
 

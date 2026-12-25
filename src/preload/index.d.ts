@@ -40,6 +40,7 @@ export interface DoitAPI {
   setStartup: (enabled: boolean) => Promise<RuntimeSnapshot>
   runDemoTask: () => Promise<RuntimeSnapshot>
   onSnapshot: (cb: (snap: RuntimeSnapshot) => void) => () => void
+  onSpeakAudio?: (cb: (payload: { audioBase64: string; mimeType: string; text: string }) => void) => () => void
 }
 
 declare global {

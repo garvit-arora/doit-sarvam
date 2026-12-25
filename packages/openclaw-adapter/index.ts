@@ -145,20 +145,43 @@ function buildDeterministicSteps(intent: string): Array<{
     ]
   }
 
-  // Real YouTube search ("open youtube and search for X" or "play X on youtube")
-  const ytSearch = intent.match(/(?:youtube\s+(?:and\s+)?(?:search(?:\s+for)?|play)|play)\s+(.+?)(?:\s+on\s+youtube)?$/i)
-  if (ytSearch && /\byoutube\b|\bplay\b/i.test(intent)) {
-    const query = ytSearch[1].trim()
+  // On-page visual interactions ("play the first video", "click the 2nd link", "open this video", "scroll down")
+  // MUST inspect the current screen and click the real element — NEVER search YouTube for "first video"!
+  if (
+    /\b(first|second|third|fourth|1st|2nd|3rd|4th|top|next|previous|this|that|last)\s+(video|result|link|item|email|mail|message|tab|button|post|reel|short|song|track)\b/i.test(
+      lower
+    ) ||
+    /\b(on\s+(?:my|this|the)\s+(?:page|screen|tab)|click\s+(?:on\s+)?|press\s+(?:the\s+)?|select\s+(?:the\s+)?|fill\s+(?:out\s+)?(?:the\s+)?form)\b/i.test(
+      lower
+    )
+  ) {
     return [
       {
-        title: `Search YouTube: "${query.slice(0, 28)}"`,
-        description: `Open YouTube search results for ${query}.`,
-        forceRoute: 'browser-mcp',
-        forceTool: 'win_open_url',
-        usesDesktopControl: false,
-        args: { url: `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}` }
+        title: `Act on screen: "${intent.slice(0, 28)}"`,
+        description: `Look at the current screen and perform: ${intent}`,
+        forceRoute: 'freefall-vision',
+        forceTool: 'vision_loop',
+        usesDesktopControl: true
       }
     ]
+  }
+
+  // Real YouTube search ONLY when user explicitly mentions YouTube + a specific query (not "first video")
+  const ytSearch = intent.match(/(?:youtube\s+(?:and\s+)?(?:search(?:\s+for)?|play)|play\s+(.+?)\s+on\s+youtube)(?:\s+(.+))?$/i)
+  if (ytSearch && /\byoutube\b/i.test(intent)) {
+    const query = (ytSearch[1] || ytSearch[2] || '').trim()
+    if (query && !/^(the\s+)?(first|second|third|1st|2nd|3rd|top|this|that)\s+video$/i.test(query)) {
+      return [
+        {
+          title: `Search YouTube: "${query.slice(0, 28)}"`,
+          description: `Open YouTube search results for ${query}.`,
+          forceRoute: 'browser-mcp',
+          forceTool: 'win_open_url',
+          usesDesktopControl: false,
+          args: { url: `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}` }
+        }
+      ]
+    }
   }
 
   // Real "open notepad and write <prompt>" (uses Sarvam 105B Conversations to generate content & type it live!)

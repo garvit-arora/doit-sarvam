@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Mic, X, ArrowLeft, Repeat } from 'lucide-react'
+import { Mic, X, ArrowLeft } from 'lucide-react'
 import { PokeballMark } from '../components/PokeballMark'
 import pikachuGif from '../assets/pokemon/pikachu.gif'
 import gengarGif from '../assets/pokemon/gengar.gif'
@@ -38,14 +38,14 @@ function shouldShowResultCard(intent: string, status: string): boolean {
 
 const ONBOARD_KEY = 'doit_onboarded_v2'
 const VOICE_TIP_KEY = 'doit_voice_tip_dismissed_v2'
-const CONTINUOUS_KEY = 'doit_continuous_listen_v1'
 const DEFAULT_BUDDY_KEY = 'doit_default_buddy_v1'
 
 export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
   const [command, setCommand] = useState('')
   const [showVoiceTip, setShowVoiceTip] = useState(() => !localStorage.getItem(VOICE_TIP_KEY))
   const [showOnboarding, setShowOnboarding] = useState(() => !localStorage.getItem(ONBOARD_KEY))
-  const [continuous, setContinuous] = useState(() => localStorage.getItem(CONTINUOUS_KEY) !== '0')
+  // Continuous speech is always enabled — no manual toggle needed!
+  const continuous = true
   const [permStatus, setPermStatus] = useState<{ mic: boolean; screen: boolean }>({
     mic: false,
     screen: false
@@ -74,6 +74,28 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
   continuousRef.current = continuous
   const convoActiveRef = useRef(false)
   const autoRestartTimerRef = useRef<number | null>(null)
+  const ttsAudioRef = useRef<HTMLAudioElement | null>(null)
+
+  // Play live Bulbul v3 spoken replies whenever DOIT responds (greetings, Q&A, confirmations)
+  useEffect(() => {
+    const unsub = window.DOIT?.onSpeakAudio?.(({ audioBase64, mimeType }) => {
+      try {
+        if (ttsAudioRef.current) {
+          ttsAudioRef.current.pause()
+          ttsAudioRef.current = null
+        }
+        const audio = new Audio(`data:${mimeType || 'audio/wav'};base64,${audioBase64}`)
+        ttsAudioRef.current = audio
+        audio.play().catch(() => {})
+      } catch {
+        // ignore audio playback error
+      }
+    })
+    return () => {
+      unsub?.()
+      ttsAudioRef.current?.pause()
+    }
+  }, [])
 
   // Custom pointer-drag state (no -webkit-app-region: drag -> zero Windows DWM white strip!)
   const dragRef = useRef<{ active: boolean; moved: boolean; lastX: number; lastY: number }>({
@@ -318,6 +340,7 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
           setAmp(Math.min(1, out.rms * 10))
           if (out.startedNow) {
             sawRealSpeech = true
+            ttsAudioRef.current?.pause()
             setIsSpeaking(true)
             window.DOIT?.setSpeakingState?.(true)
           } else if (out.endedNow && sawRealSpeech) {
@@ -385,14 +408,6 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
     }
   }, [state, isListening])
 
-  const toggleContinuous = () => {
-    setContinuous((prev) => {
-      const next = !prev
-      localStorage.setItem(CONTINUOUS_KEY, next ? '1' : '0')
-      return next
-    })
-  }
-
   const dismissVoiceTip = () => {
     setShowVoiceTip(false)
     localStorage.setItem(VOICE_TIP_KEY, '1')
@@ -442,6 +457,8 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
   const handleStop = () => {
     if (dragRef.current.moved) return
     convoActiveRef.current = false
+    ttsAudioRef.current?.pause()
+    ttsAudioRef.current = null
     if (autoRestartTimerRef.current) {
       clearTimeout(autoRestartTimerRef.current)
       autoRestartTimerRef.current = null
@@ -617,21 +634,6 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
               {liveTranscript}
             </div>
           )}
-
-          <div className="flex items-center gap-1.5 mt-1.5">
-            <button
-              type="button"
-              onClick={toggleContinuous}
-              title={`Continuous hands-free listening: ${continuous ? 'ON' : 'OFF'}`}
-              className="w-[22px] h-[22px] rounded-full flex items-center justify-center cursor-pointer transition-colors"
-              style={{
-                backgroundColor: continuous ? 'rgba(56,189,248,0.22)' : 'rgba(255,255,255,0.1)',
-                color: continuous ? '#38bdf8' : '#9ca3af'
-              }}
-            >
-              <Repeat className="w-[11px] h-[11px]" />
-            </button>
-          </div>
         </div>
       ) : isActive ? (
         <div

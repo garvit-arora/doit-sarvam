@@ -19,8 +19,8 @@ export const DEFAULT_VAD_CONFIG: VadConfig = {
   startSnrRatio: 1.9,
   stopSnrRatio: 1.35,
   minEnergyFloor: 0.009,
-  minSpeechMs: 140,
-  endSilenceMs: 1050
+  minSpeechMs: 120,
+  endSilenceMs: 480
 }
 
 export interface VadStepOutput {

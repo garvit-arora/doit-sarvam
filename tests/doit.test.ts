@@ -270,4 +270,12 @@ describe('DOIT Autonomous Personal Execution OS', () => {
     assert.equal(normalizeHotkey('^l'), '^l')
     assert.equal(normalizeHotkey('{ENTER}'), '{ENTER}')
   })
+
+  it('routes "play the first video" to on-page visual click instead of YouTube search', async () => {
+    const sarvam = new SarvamProvider({ apiKey: '' })
+    const policy = new PolicyEngine()
+    const task = await planResponsibility('play the first video', 'en-IN', 'voice', sarvam, policy, 'drive')
+    assert.equal(task.steps[0].route, 'freefall-vision')
+    assert.equal(task.steps[0].tool, 'vision_loop')
+  })
 })
