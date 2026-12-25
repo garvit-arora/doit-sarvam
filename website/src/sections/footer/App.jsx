@@ -3,11 +3,11 @@ import frames from './logo-frames.json';
 import rest from './logo-rest.json';
 
 const groups = [
-  ['Developers', [['Documentation','/docs'],['ConnectKit','/docs/connectkit'],['GitHub','https://github.com/family']]],
-  ['Resources', [['Audit Report','/media/family-wallet-audit-report-2024.pdf'],['Changelog','/changelog'],['Blog','/blog'],['FAQs','/faqs'],['Press Kit','/family-press-kit.zip']]],
-  ['Company', [['Contact','mailto:support@family.co'],['X (Twitter)','https://twitter.com/family'],['Legal','/legal']]],
+  ['Product', [['Features','#features'],['GitHub','https://github.com/garvit-arora/doit-sarvam'],['Architecture','https://github.com/garvit-arora/doit-sarvam']]],
+  ['Stack', [['Sarvam Saaras v4','https://docs.sarvam.ai'],['Sarvam 105B','https://docs.sarvam.ai'],['Bulbul v3','https://docs.sarvam.ai'],['Azure OpenAI','https://azure.microsoft.com']]],
+  ['Genome Labs', [['Hackathon Wall','https://www.sarvam.ai/year-end-hackathon/wall'],['Repository','https://github.com/garvit-arora/doit-sarvam']]],
 ];
-function destination(href) { return href.startsWith('/') ? `https://family.co${href}` : href; }
+function destination(href) { return href; }
 function Link({href,children,...props}) {
   const external = href.startsWith('https:');
   return <a href={destination(href)} target={external?'_blank':undefined} rel={external?'noopener noreferrer':undefined} download={href.endsWith('.zip')?'':undefined} {...props}>{children}</a>;
@@ -29,7 +29,7 @@ function FamilyMark() {
     raf.current=requestAnimationFrame(tick);
   }
   function reset(){cancelAnimationFrame(raf.current);setPaths(rest);}
-  return <div className="family-mark" onMouseEnter={animate} onMouseLeave={reset} aria-label="Family">
+  return <div className="family-mark" onMouseEnter={animate} onMouseLeave={reset} aria-label="DOIT">
     <div><svg viewBox="0 0 1080 1080" aria-hidden="true">
       <defs><mask id="family-hole"><rect width="1080" height="1080" fill="white"/><path transform="translate(540 540) scale(.6)" d={paths[0]} fill="black"/></mask></defs>
       <g mask="url(#family-hole)"><path transform="translate(540 540) scale(.6)" d={paths[1]} fill="#848281"/></g>
@@ -45,5 +45,5 @@ function SocialIcon({kind}) {
 }
 export default function App(){return <main className="demo-root"><div className="section-container"><footer>
   <div className="footer-inner"><FamilyMark/><nav aria-label="Footer"><ul>{groups.map(([title,links])=><li key={title}><h5>{title}</h5><ul>{links.map(([label,href])=><li key={label}><Link href={href}><span>{label}</span></Link></li>)}</ul></li>)}</ul></nav></div>
-  <div className="footer-info"><p>© 2026</p><ul className="socials">{[['github','https://github.com/family','GitHub'],['x','https://twitter.com/family','X (Twitter)'],['mail','mailto:support@family.co','Contact']].map(([kind,href,label])=><li key={kind}><Link href={href} aria-label={label}><SocialIcon kind={kind}/></Link></li>)}</ul></div>
+  <div className="footer-info"><p>© 2026 Genome Labs · DOIT</p><ul className="socials">{[['github','https://github.com/garvit-arora/doit-sarvam','GitHub'],['x','https://github.com/garvit-arora/doit-sarvam','X (Twitter)'],['mail','https://github.com/garvit-arora/doit-sarvam','Contact']].map(([kind,href,label])=><li key={kind}><Link href={href} aria-label={label}><SocialIcon kind={kind}/></Link></li>)}</ul></div>
 </footer></div></main>}

@@ -15,8 +15,8 @@ export default function App() {
     <section id="wallet-section" aria-labelledby="wallet-heading">
       <WalletIllustration />
       <div className="copy">
-        <h1 id="wallet-heading">Organise Your Wallet</h1>
-        <p>Take full control over your wallet with powerful organization across all assets. Rearrange your tokens and collectibles, star your favorites, or move things to the trash when you want to do some spring-cleaning.</p>
+        <h1 id="wallet-heading">Queue Multiple Tasks</h1>
+        <p>Speak or type follow-up tasks back-to-back without waiting for the first one to finish. DOIT queues them in order, tracks every step cleanly, and keeps your screen uncluttered.</p>
       </div>
     </section>
   </main>;

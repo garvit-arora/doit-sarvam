@@ -36,14 +36,14 @@ function SecurityIllustration() {
   return <div ref={ref} className="illustration" aria-hidden="true" dangerouslySetInnerHTML={{__html:illustration}} />;
 }
 
-const benefits = ['Self-Custody', 'Own Your Keys', 'No Name Required', 'No Lock-In', 'Fully Audited'];
+const benefits = ['Mic Consent Gate', 'Screen Consent Gate', 'No Password Typing', 'Approval Before Send', 'Zero Key Exposure'];
 export default function App() {
   return <main><section className="security-section" aria-labelledby="security-title">
     <div className="security-copy">
       <p className="eyebrow">Secure</p>
       <div className="description">
-        <h1 id="security-title">Relentless protection. <span>Restful ease.</span></h1>
-        <p>Family is fully self-custodial, meaning only you have access to your wallet and its private keys. We have no control over your crypto, nor do we want any.</p>
+        <h1 id="security-title">Relentless guardrails. <span>Restful ease.</span></h1>
+        <p>DOIT enforces strict permission boundaries in code. Passwords and OTPs are blocked, consequential actions pause for approval, and Ctrl+Shift+X releases every held key immediately.</p>
       </div>
       <ul>{benefits.map(benefit => <li key={benefit}><svg width="18" height="14" viewBox="0 0 18 14" fill="none" aria-hidden="true"><path d="M1 6.76191L6.33333 12L17 1" stroke="currentColor" strokeWidth="2.25"/></svg><span>{benefit}</span></li>)}</ul>
     </div>

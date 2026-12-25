@@ -17,15 +17,15 @@ function TransactionBadge() {
       <rect x="20.5" y="16" width="24" height="24" rx="12" fill="var(--green)" />
       <path d="M27.5 28.6111L30.6451 31.6667L37.5 25" fill="none" stroke="white" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
     </g></g>
-    <text className="transaction" x="149" y="35">Transaction</text>
-    <text className="analyzing" x="55" y="35">Analyzing</text>
-    <text className="safe" x="168" y="35">Safe</text>
+    <text className="transaction" x="149" y="35">Action</text>
+    <text className="analyzing" x="55" y="35">Checking</text>
+    <text className="safe" x="168" y="35">Allowed</text>
   </svg>;
 }
 
 export default function App() {
   return <main className="section-canvas"><div className="content-grid"><article className="protect-assets" aria-labelledby="protect-title">
     <div className="demo-panel"><TransactionBadge /></div>
-    <div className="copy"><p id="protect-title" className="eyebrow">Protect Your Assets</p><p className="description">Understand your transactions before you send them and receive warnings about potentially harmful actions. Get full protection over all of your assets, with help from advanced simulations and suggested actions.</p></div>
+    <div className="copy"><p id="protect-title" className="eyebrow">Protect Your Desktop</p><p className="description">Every action passes through DOIT’s policy engine before execution. Credential typing is blocked, consequential external actions pause for confirmation, and Ctrl+Shift+X releases all held inputs instantly.</p></div>
   </article></div></main>;
 }
