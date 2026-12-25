@@ -529,35 +529,28 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
           </button>
         </div>
       ) : isListening ? (
-        /* MIC ACTIVE: Pokemon + glowing Pokeball (drag anywhere, click to stop) */
+        /* MIC ACTIVE: ONLY the animated Pokemon sprite listening (click to stop, drag anywhere) */
         <div
           data-interactive="true"
           onPointerDown={startPointerDrag}
-          className="flex flex-col items-center justify-center pt-1 cursor-grab active:cursor-grabbing"
+          className="flex flex-col items-center justify-center pt-2 cursor-grab active:cursor-grabbing"
         >
-          <img
-            src={buddy.src}
-            alt={buddy.name}
-            draggable={false}
-            className="w-[54px] h-[54px] object-contain pointer-events-none pokemon-work mb-1"
-            style={{ imageRendering: 'pixelated' }}
-          />
-          <div className="relative w-[76px] h-[76px] flex items-center justify-center">
+          <div className="relative w-[88px] h-[88px] flex items-center justify-center">
             {isSpeaking && (
               <>
                 <span
                   className="absolute rounded-full border-2 pointer-events-none transition-all duration-75"
                   style={{
-                    width: `${52 + Math.round(amp * 28)}px`,
-                    height: `${52 + Math.round(amp * 28)}px`,
-                    borderColor: `rgba(56, 189, 248, ${0.35 + amp * 0.4})`
+                    width: `${56 + Math.round(amp * 28)}px`,
+                    height: `${56 + Math.round(amp * 28)}px`,
+                    borderColor: `rgba(56, 189, 248, ${0.4 + amp * 0.4})`
                   }}
                 />
                 <span
                   className="absolute rounded-full border pointer-events-none transition-all duration-75"
                   style={{
-                    width: `${68 + Math.round(amp * 34)}px`,
-                    height: `${68 + Math.round(amp * 34)}px`,
+                    width: `${74 + Math.round(amp * 34)}px`,
+                    height: `${74 + Math.round(amp * 34)}px`,
                     borderColor: `rgba(37, 99, 235, ${0.28 + amp * 0.28})`
                   }}
                 />
@@ -566,10 +559,19 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
             <button
               type="button"
               onClick={handleStop}
-              title="Click to stop & return to Control computer · Hold & drag to move"
-              className="relative cursor-pointer transition-transform hover:scale-105"
+              title={`Listening (${buddy.name}) — click to stop · hold & drag to move`}
+              className="relative cursor-pointer bg-transparent border-0 p-0 transition-transform hover:scale-110"
             >
-              <PokeballMark size={48} speaking={isSpeaking} />
+              <img
+                src={buddy.src}
+                alt={buddy.name}
+                draggable={false}
+                className="w-[68px] h-[68px] object-contain pointer-events-none pokemon-work"
+                style={{
+                  imageRendering: 'pixelated',
+                  filter: isSpeaking ? 'drop-shadow(0 0 12px rgba(56,189,248,0.85))' : 'none'
+                }}
+              />
             </button>
           </div>
 
@@ -600,15 +602,17 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
           onPointerDown={startPointerDrag}
           className="flex flex-col items-end gap-1.5 pt-1 cursor-grab active:cursor-grabbing"
         >
-          <div className="relative flex items-end gap-2 pr-2">
+          <div className="relative flex items-end pr-2">
             <img
               src={buddy.src}
               alt={buddy.name}
               draggable={false}
-              className="w-[56px] h-[56px] object-contain pointer-events-none pokemon-work"
-              style={{ imageRendering: 'pixelated' }}
+              className="w-[62px] h-[62px] object-contain pointer-events-none pokemon-work"
+              style={{
+                imageRendering: 'pixelated',
+                filter: logoIsBlue ? 'drop-shadow(0 0 10px rgba(56,189,248,0.75))' : 'none'
+              }}
             />
-            <PokeballMark size={30} speaking={logoIsBlue} />
           </div>
 
           <div
