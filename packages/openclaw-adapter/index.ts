@@ -1,0 +1,375 @@
+// OpenClaw-inspired responsibility interpreter & task dependency graph planner.
+// Converts Hindi / English / Hinglish voice intents into structured DOIT task graphs.
+
+import { PolicyEngine } from '../policy-engine'
+import { SarvamProvider } from '../sarvam-provider'
+import { selectExecutionRoute } from '../tool-router'
+import type { ExecutionMode, TaskRecord, TaskStep } from '../shared/types'
+
+export async function planResponsibility(
+  intent: string,
+  language: string,
+  source: TaskRecord['source'],
+  sarvam: SarvamProvider,
+  policy: PolicyEngine,
+  mode: ExecutionMode = 'drive'
+): Promise<TaskRecord> {
+  const sanitized = policy.sanitizeUntrustedContent(intent).sanitized.trim()
+  const taskId = `task_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
+  const now = new Date().toISOString()
+
+  interface PlannedStepSpec {
+    title: string
+    description: string
+    dependsOnIndex?: number[]
+    forceTool?: string
+    forceRoute?: TaskStep['route']
+    usesDesktopControl?: boolean
+    args?: Record<string, unknown>
+  }
+  let modelCalls = 0
+  let plannedStepSpecs: PlannedStepSpec[] | null = null
+
+  // 1. Always match direct deterministic Windows OS actions FIRST so real tools
+  // (win_start_menu, win_open_app, win_type_text, win_open_url, win_capture_screen)
+  // execute in <40ms instead of being replaced by generic LLM text steps!
+  const directSteps = buildDeterministicSteps(sanitized)
+  if (directSteps.some((s) => Boolean(s.forceTool))) {
+    plannedStepSpecs = directSteps
+  }
+
+  // 2. Use live Sarvam 105B Conversations for open-ended multi-step planning
+  if (!plannedStepSpecs && sarvam.getConnectionState() === 'connected') {
+    try {
+      modelCalls += 1
+      const res = await sarvam.chat(
+        [
+          {
+            role: 'system',
+            content:
+              'You are DOIT, a concise personal execution OS planner. Break the user responsibility (English, Hindi, or Hinglish) into 2-4 concrete executable steps. Return ONLY JSON: { "steps": [{ "title": string, "description": string, "dependsOnIndex": number[] }] }.'
+          },
+          { role: 'user', content: sanitized }
+        ],
+        { fast: true, temperature: 0.15, maxTokens: 512 }
+      )
+      const jsonMatch = res.content.match(/\{[\s\S]*\}/)
+      if (jsonMatch) {
+        const parsed = JSON.parse(jsonMatch[0]) as { steps?: PlannedStepSpec[] }
+        if (Array.isArray(parsed.steps) && parsed.steps.length > 0) {
+          plannedStepSpecs = parsed.steps.slice(0, 6)
+        }
+      }
+    } catch {
+      plannedStepSpecs = null
+    }
+  }
+
+  if (!plannedStepSpecs) {
+    plannedStepSpecs = directSteps
+  }
+
+  const steps: TaskStep[] = plannedStepSpecs.map((spec, idx) => {
+    const stepId = `step_${idx + 1}`
+    const routeDecision = selectExecutionRoute(`${spec.title} ${spec.description}`)
+    const policyDecision = policy.evaluateAction(routeDecision.tool, `${spec.title}: ${spec.description}`)
+    const dependencies = (spec.dependsOnIndex || [])
+      .filter((i) => i >= 0 && i < idx)
+      .map((i) => `step_${i + 1}`)
+    if (dependencies.length === 0 && idx > 0) {
+      dependencies.push(`step_${idx}`)
+    }
+
+    return {
+      id: stepId,
+      title: spec.title,
+      description: spec.description,
+      route: spec.forceRoute || routeDecision.route,
+      tool: spec.forceTool || routeDecision.tool,
+      args: { intent: sanitized, step: spec.title, ...(spec.args || {}) },
+      dependencies,
+      requiresApproval: policyDecision.requiresApproval,
+      approvalReason: policyDecision.requiresApproval ? policyDecision.reason : undefined,
+      usesDesktopControl: spec.usesDesktopControl ?? routeDecision.usesDesktopControl,
+      status: 'PLANNED',
+      retries: 0,
+      maxRetries: 1
+    }
+  })
+
+  return {
+    id: taskId,
+    intent: sanitized,
+    mode,
+    language,
+    source,
+    status: 'PLANNED',
+    priority: /\b(urgent|deadline|asap|today|abhi|jaldi)\b/i.test(sanitized) ? 'high' : 'normal',
+    createdAt: now,
+    updatedAt: now,
+    steps,
+    evidence: [],
+    routeHistory: [],
+    metrics: {
+      modelCalls,
+      screenshots: 0,
+      durationMs: 0,
+      interventions: 0
+    }
+  }
+}
+
+function buildDeterministicSteps(intent: string): Array<{
+  title: string
+  description: string
+  dependsOnIndex?: number[]
+  forceTool?: string
+  forceRoute?: TaskStep['route']
+  usesDesktopControl?: boolean
+  args?: Record<string, unknown>
+}> {
+  const lower = intent.toLowerCase().trim()
+
+  // Route email / multi-step browser UI workflows straight to the REAL live visual computer-use loop
+  // (opens Chrome, types URL in address bar, LOOKS at the screenshot via Gemini Vision, glides the
+  //  cursor and clicks Compose / To / Subject / Body like a fast human — NO deep-link shortcut cheats!)
+  if (/\b(write|compose|draft|send)\b.*\b(email|mail|gmail)\b|\b(email|mail|gmail)\b.*\b(write|compose|draft|send)\b/.test(lower)) {
+    return [
+      {
+        title: 'Control screen to compose email',
+        description: `Visually operate Chrome: navigate to gmail.com, click Compose, and fill To/Subject/Body for: ${intent}`,
+        forceRoute: 'freefall-vision',
+        forceTool: 'vision_loop',
+        usesDesktopControl: true
+      }
+    ]
+  }
+
+  // Real YouTube search ("open youtube and search for X" or "play X on youtube")
+  const ytSearch = intent.match(/(?:youtube\s+(?:and\s+)?(?:search(?:\s+for)?|play)|play)\s+(.+?)(?:\s+on\s+youtube)?$/i)
+  if (ytSearch && /\byoutube\b|\bplay\b/i.test(intent)) {
+    const query = ytSearch[1].trim()
+    return [
+      {
+        title: `Search YouTube: "${query.slice(0, 28)}"`,
+        description: `Open YouTube search results for ${query}.`,
+        forceRoute: 'browser-mcp',
+        forceTool: 'win_open_url',
+        usesDesktopControl: false,
+        args: { url: `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}` }
+      }
+    ]
+  }
+
+  // Real "open notepad and write <prompt>" (uses Sarvam 105B Conversations to generate content & type it live!)
+  const notepadAi = intent.match(/(?:open|launch|start)\s+notepad\s+(?:and|then)\s+(?:write|draft|compose|create)\s+(.+)$/i)
+  if (notepadAi) {
+    const prompt = notepadAi[1].trim()
+    return [
+      {
+        title: 'Open Notepad',
+        description: 'Launch Notepad on Windows.',
+        forceRoute: 'os-accessibility',
+        forceTool: 'win_open_app',
+        usesDesktopControl: true,
+        args: { appName: 'notepad' }
+      },
+      {
+        title: `Write "${prompt.slice(0, 26)}"`,
+        description: `Draft content using Sarvam and type live into Notepad.`,
+        forceRoute: 'os-accessibility',
+        forceTool: 'win_ai_type',
+        usesDesktopControl: true,
+        args: { prompt, targetApp: 'notepad' }
+      }
+    ]
+  }
+
+  // Real Windows Start menu command (English + Hinglish)
+  if (/\bstart\s*menu\b|\bopen\s+start\b|\bstart\s+kholo\b/.test(lower)) {
+    return [
+      {
+        title: 'Open Windows Start menu',
+        description: 'Send Ctrl+Esc to open the real Windows Start menu.',
+        forceRoute: 'os-accessibility',
+        forceTool: 'win_start_menu',
+        usesDesktopControl: true
+      }
+    ]
+  }
+
+  // Real screenshot / screen observation
+  if (/\b(screenshot|observe\s+screen|see\s+my\s+screen|capture\s+screen|screen\s+dekho|on\s+my\s+screen|analyze\s+screen|analyse\s+screen|what'?s\s+on\s+screen)\b/.test(lower)) {
+    return [
+      {
+        title: 'Observe active screen',
+        description: 'Capture the primary Windows display for visual understanding.',
+        forceRoute: 'freefall-vision',
+        forceTool: 'win_capture_screen',
+        usesDesktopControl: false
+      }
+    ]
+  }
+
+  // Real "open <app> and type <text>" workflow
+  const openAndType = intent.match(
+    /(?:open|launch|start)\s+(notepad|calculator|calc|paint|mspaint|chrome|edge|explorer|file explorer|vscode|vs code|code|terminal|cmd|powershell)(?:\s+(?:and|then)\s+(?:type|write)\s+(.+))?$/i
+  )
+  if (openAndType) {
+    const appName = openAndType[1].trim()
+    const textToType = openAndType[2]?.trim().replace(/^["']|["']$/g, '')
+    const steps: Array<{
+      title: string
+      description: string
+      forceTool?: string
+      forceRoute?: TaskStep['route']
+      usesDesktopControl?: boolean
+      args?: Record<string, unknown>
+    }> = [
+      {
+        title: `Open ${appName}`,
+        description: `Launch ${appName} on Windows.`,
+        forceRoute: 'os-accessibility',
+        forceTool: 'win_open_app',
+        usesDesktopControl: true,
+        args: { appName }
+      }
+    ]
+    if (textToType) {
+      steps.push({
+        title: `Type "${textToType.slice(0, 32)}"`,
+        description: `Type text into ${appName}.`,
+        forceRoute: 'os-accessibility',
+        forceTool: 'win_type_text',
+        usesDesktopControl: true,
+        args: { text: textToType, delayBeforeMs: 1100 }
+      })
+    }
+    return steps
+  }
+
+  // Real browser search
+  const searchMatch = intent.match(/^(?:search(?:\s+for)?|google)\s+(.+)$/i)
+  if (searchMatch) {
+    const query = searchMatch[1].trim()
+    return [
+      {
+        title: `Search "${query.slice(0, 32)}"`,
+        description: `Open default browser to search for ${query}.`,
+        forceRoute: 'browser-mcp',
+        forceTool: 'win_open_url',
+        usesDesktopControl: false,
+        args: { url: `https://www.google.com/search?q=${encodeURIComponent(query)}` }
+      }
+    ]
+  }
+
+  // Real "type <text>"
+  const typeMatch = intent.match(/^(?:type|write)\s+(.+)$/i)
+  if (typeMatch) {
+    const text = typeMatch[1].trim().replace(/^["']|["']$/g, '')
+    return [
+      {
+        title: `Type "${text.slice(0, 32)}"`,
+        description: 'Type text into the focused Windows window.',
+        forceRoute: 'os-accessibility',
+        forceTool: 'win_type_text',
+        usesDesktopControl: true,
+        args: { text, delayBeforeMs: 250 }
+      }
+    ]
+  }
+
+  // Real open URL / YouTube
+  if (/\byoutube\b/.test(lower)) {
+    return [
+      {
+        title: 'Open YouTube',
+        description: 'Open YouTube in the default browser.',
+        forceRoute: 'browser-mcp',
+        forceTool: 'win_open_url',
+        usesDesktopControl: false,
+        args: { url: 'https://www.youtube.com' }
+      }
+    ]
+  }
+
+  if (/\b(assignment|deadline|college|submission|homework|notice)\b/.test(lower)) {
+    return [
+      {
+        title: 'Scan folders & calendar deadlines',
+        description: 'Check Calendar API and selected local folders for assignment notice and due date.'
+      },
+      {
+        title: 'Prepare submission folder & draft',
+        description: 'Organize relevant documents into a verified submission folder.'
+      },
+      {
+        title: 'Open portal & confirm upload',
+        description: 'Open browser portal and confirm before submitting the assignment.'
+      }
+    ]
+  }
+
+  if (/\b(email|mail|reply|send|gmail)\b/.test(lower)) {
+    return [
+      {
+        title: 'Locate relevant email thread',
+        description: 'Read Gmail thread context via direct API.'
+      },
+      {
+        title: 'Draft concise reply',
+        description: 'Prepare draft message for user review.'
+      },
+      {
+        title: 'Send email after approval',
+        description: 'Send email message only after explicit confirmation.'
+      }
+    ]
+  }
+
+  if (/\b(organize|sort|clean|downloads|folder|file)\b/.test(lower)) {
+    return [
+      {
+        title: 'Scan target folder',
+        description: 'List files inside the authorized folder.'
+      },
+      {
+        title: 'Group files by category',
+        description: 'Organize files into structured destination folders.'
+      },
+      {
+        title: 'Verify final file paths',
+        description: 'Confirm organized files exist on disk.'
+      }
+    ]
+  }
+
+  if (/\b(github|issue|pr|pull request|repo)\b/.test(lower)) {
+    return [
+      {
+        title: 'Query GitHub repository',
+        description: 'Fetch matching issues or pull requests via GitHub MCP.'
+      },
+      {
+        title: 'Prepare update summary',
+        description: 'Draft issue update or comment for confirmation.'
+      }
+    ]
+  }
+
+  return [
+    {
+      title: 'Observe active context',
+      description: 'Inspect structured context before falling back to Freefall screen observation.'
+    },
+    {
+      title: 'Execute requested action',
+      description: `Carry out task: ${intent}`
+    },
+    {
+      title: 'Verify completion evidence',
+      description: 'Independently check output state before reporting completion.'
+    }
+  ]
+}

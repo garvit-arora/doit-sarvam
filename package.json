@@ -1,0 +1,93 @@
+{
+  "name": "doit",
+  "version": "1.0.0",
+  "description": "DOIT — Autonomous Personal Execution OS by Genome Labs",
+  "author": "Genome Labs",
+  "main": "./out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "preview": "electron-vite preview",
+    "typecheck:node": "tsc --noEmit -p tsconfig.node.json --composite false",
+    "typecheck:web": "tsc --noEmit -p tsconfig.web.json --composite false",
+    "typecheck": "npm run typecheck:node && npm run typecheck:web",
+    "dist:win": "npm run build && electron-builder --win --x64",
+    "dist:store": "npm run build && electron-builder --win appx --x64"
+  },
+  "build": {
+    "appId": "com.genomelabs.doit",
+    "productName": "DOIT",
+    "asar": true,
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "out/**/*",
+      "resources/**/*"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "resources/logo.png",
+      "artifactName": "Sarvam-Setup-${version}.exe",
+      "verifyUpdateCodeSignature": false
+    },
+    "publish": [
+      {
+        "provider": "generic",
+        "url": "https://releases.houdry.live"
+      }
+    ],
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Sarvam"
+    },
+    "appx": {
+      "applicationId": "Sarvam",
+      "displayName": "Sarvam",
+      "identityName": "Sarvam.IDE",
+      "publisher": "CN=00000000-0000-0000-0000-000000000000",
+      "publisherDisplayName": "Sarvam",
+      "backgroundColor": "#0A0A0B",
+      "artifactName": "Sarvam-Store-${version}.appx"
+    }
+  },
+  "dependencies": {
+    "@electron-toolkit/preload": "^3.0.1",
+    "@electron-toolkit/utils": "^4.0.0",
+    "@react-three/drei": "^10.0.4",
+    "@react-three/fiber": "^9.1.2",
+    "clsx": "^2.1.1",
+    "electron-updater": "^6.8.11",
+    "firebase": "^13.5.0",
+    "framer-motion": "^12.6.2",
+    "lucide-react": "^0.487.0",
+    "three": "^0.174.0",
+    "zustand": "^5.0.3"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.3",
+    "@types/node": "^22.14.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.1",
+    "@types/three": "^0.174.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "electron": "^35.1.3",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^3.1.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "tailwindcss": "^4.1.3",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.5"
+  }
+}

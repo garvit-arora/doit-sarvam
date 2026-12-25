@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DOIT — Talk, it clicks. Voice-first desktop agent powered by Sarvam AI</title>
+<meta name="description" content="DOIT is a voice-first, system-tray-first Windows desktop companion by Genome Labs. Speak in English, Hindi, or Hinglish — DOIT sees your screen, glides a visible cursor, and finishes real tasks with Sarvam AI.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="DOIT">
+<meta property="og:title" content="DOIT — Talk, it clicks.">
+<meta property="og:description" content="Voice-first Autonomous Personal Execution OS for Windows, built by Genome Labs for the Sarvam Year-End Hackathon.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&family=Newsreader:ital,opsz,wght@1,6..72,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to main content</a>
+
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="./" aria-label="DOIT home">
+      <svg width="24" height="24" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+        <path d="M20 4C11.163 4 4 11.163 4 20C4 28.837 11.163 36 20 36V28.2C15.471 28.2 11.8 24.529 11.8 20C11.8 15.471 15.471 11.8 20 11.8V4Z" fill="#2563eb"/>
+        <path d="M20 4C28.837 4 36 11.163 36 20C36 28.837 28.837 36 20 36V28.2C24.529 28.2 28.2 24.529 28.2 20C28.2 15.471 24.529 11.8 20 11.8V4Z" fill="#38bdf8"/>
+        <circle cx="20" cy="20" r="4.8" fill="#f8fafc"/>
+      </svg>
+      <span>DOIT</span>
+    </a>
+    <nav aria-label="Main">
+      <a href="#features">Features</a>
+      <a href="#modes">Modes</a>
+      <a href="#install">Install</a>
+      <a href="#faq">FAQ</a>
+      <a class="nav-cta" href="https://github.com/garvit-arora/doit-sarvam" target="_blank" rel="noreferrer">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main" tabindex="-1">
+  <section class="hero wrap">
+    <div class="eyebrow">
+      <span class="dot" aria-hidden="true"></span>
+      Genome Labs · Sarvam Year-End Hackathon
+    </div>
+    <h1>Talk, it <em>clicks.</em><br>Stop putting things off.</h1>
+    <p class="lede">Speak in English, Hindi, or Hinglish. DOIT floats as a tiny glassmorphic pill above your apps, sees your screen, moves a visible cursor, and finishes real desktop tasks — no chatbot window, no bloated dashboard.</p>
+
+    <div class="hero-actions">
+      <a class="btn btn-primary" href="#install">Get DOIT for Windows</a>
+      <a class="btn btn-outline" href="https://github.com/garvit-arora/doit-sarvam" target="_blank" rel="noreferrer">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.48 2 12c0 4.42 2.87 8.17 6.84 9.5.5.09.68-.22.68-.48 0-.24-.01-.87-.01-1.71-2.78.6-3.37-1.34-3.37-1.34-.45-1.15-1.11-1.46-1.11-1.46-.91-.62.07-.61.07-.61 1 .07 1.53 1.03 1.53 1.03.89 1.52 2.34 1.08 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.55-1.11-4.55-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.64 0 0 .84-.27 2.75 1.02A9.58 9.58 0 0112 6.8c.85 0 1.7.11 2.5.33 1.91-1.29 2.75-1.02 2.75-1.02.55 1.37.2 2.39.1 2.64.64.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.68-4.57 4.93.36.31.68.92.68 1.85 0 1.34-.01 2.42-.01 2.75 0 .27.18.58.69.48A10.01 10.01 0 0022 12c0-5.52-4.48-10-10-10z"/></svg>
+        View on GitHub
+      </a>
+    </div>
+
+    <div class="install-pill">
+      <code id="cmd-copy">git clone https://github.com/garvit-arora/doit-sarvam.git &amp;&amp; npm install &amp;&amp; npm run dev</code>
+      <button class="copy-btn" type="button" onclick="copyInstall(this)">Copy</button>
+    </div>
+
+    <div class="showcase">
+      <div class="showcase-inner">
+        <img src="assets/doit-demo.gif" alt="DOIT floating companion gliding across the desktop and completing tasks from voice instructions." width="960" height="540" loading="eager">
+      </div>
+      <div class="showcase-caption">
+        <span>Observe → Decide (x, y) → Glide cursor → Click / Type / Scroll → Verify</span>
+        <span>Press <code>Ctrl + Shift + X</code> anytime to emergency-stop</span>
+      </div>
+    </div>
+
+    <div class="metrics">
+      <div class="metric">
+        <strong>14 ms</strong>
+        <span>Foreground window check (down from 875 ms)</span>
+      </div>
+      <div class="metric">
+        <strong>165 ms</strong>
+        <span>Sarvam 105B fast intent &amp; Q&amp;A response</span>
+      </div>
+      <div class="metric">
+        <strong>248 ms</strong>
+        <span>Saaras v4 live voice transcription</span>
+      </div>
+      <div class="metric">
+        <strong>12 / 12</strong>
+        <span>Automated unit tests passing (63 ms)</span>
+      </div>
+    </div>
+  </section>
+
+  <section id="features" class="section wrap">
+    <div class="section-head">
+      <h2>Built for real <em>speed</em> and control</h2>
+      <p>DOIT stays out of your way until you speak. No fake animations, no URL deep-link cheats — just real desktop execution with safety built into code.</p>
+    </div>
+
+    <div class="grid-3">
+      <article class="card">
+        <span class="card-tag">Sarvam-Native</span>
+        <h3>Voice that understands Hinglish</h3>
+        <p>Direct <code>MediaRecorder</code> + adaptive noise-filtered VAD piped straight to <code>saaras:v4</code> STT, <code>sarvam-105b-conversations</code> reasoning, and <code>bulbul:v3</code> spoken replies.</p>
+      </article>
+      <article class="card">
+        <span class="card-tag">Visual Loop</span>
+        <h3>Human-like screen control</h3>
+        <p>Opens Chrome, presses <code>Ctrl+L</code>, types <code>mail.google.com</code>, hits real <code>Enter</code>, spots Compose visually, glides the cursor over, and fills To, Subject, and Body.</p>
+      </article>
+      <article class="card">
+        <span class="card-tag">Interruptible</span>
+        <h3>Auto-pause when you take over</h3>
+        <p>Move your mouse while DOIT is working and it pauses automatically until you stop, then re-captures the fresh screen before continuing.</p>
+      </article>
+      <article class="card">
+        <span class="card-tag">Flexible Vision</span>
+        <h3>Azure OpenAI or Gemini eyes</h3>
+        <p>Supports Azure OpenAI (<code>gpt-6.2-sol</code>), Gemini (<code>gemini-3.5-flash-lite</code>), or Claude for screen coordinate grounding — while Sarvam handles voice and fast chat.</p>
+      </article>
+      <article class="card">
+        <span class="card-tag">Native Performance</span>
+        <h3>Warm Win32 P/Invoke daemon</h3>
+        <p>One persistent worker over stdin/stdout cuts foreground checks by 62.5×, emergency input release by 21.3×, and <code>1536×960</code> capture by 3.2×.</p>
+      </article>
+      <article class="card">
+        <span class="card-tag">Safety in Code</span>
+        <h3>Consent &amp; approval gates</h3>
+        <p>Explicit mic/screen consent, credential typing blocked, and human confirmation required before sending, submitting, paying, deleting, or publishing.</p>
+      </article>
+    </div>
+
+    <div class="media-card">
+      <img src="assets/doit-how-it-works.png" alt="DOIT observe, decide, act, and verify architecture diagram." loading="lazy">
+    </div>
+  </section>
+
+  <section id="modes" class="section wrap">
+    <div class="section-head">
+      <h2>Four honest <em>execution</em> modes</h2>
+      <p>Switch modes anytime from the Windows system tray popover (<code>Ctrl + Shift + D</code>). DOIT never pretends a simulation completed a real action.</p>
+    </div>
+
+    <div class="mode-grid">
+      <div class="mode-card">
+        <h3>Dry-run</h3>
+        <p>Plans and previews every step with zero mouse, keyboard, or app side effects.</p>
+      </div>
+      <div class="mode-card">
+        <h3>Guide</h3>
+        <p>Draws click-through on-screen markers and labels without touching your pointer.</p>
+      </div>
+      <div class="mode-card">
+        <h3>API (Background)</h3>
+        <p>Runs structured API &amp; MCP actions while blocking raw pointer or keyboard takeover.</p>
+      </div>
+      <div class="mode-card">
+        <h3>Drive</h3>
+        <p>Executes real desktop actions with visible cursor, focus checks, pause-on-interrupt, and approval gates.</p>
+      </div>
+    </div>
+
+    <div class="media-card">
+      <img src="assets/doit-modes.png" alt="Comparison of Dry-run, Guide, Background, and Drive execution modes." loading="lazy">
+    </div>
+  </section>
+
+  <section id="install" class="section wrap">
+    <div class="section-head">
+      <h2>Quick <em>start</em></h2>
+      <p>Developer-managed API keys stay outside the renderer and installers. Users never need to enter a Sarvam key in the app.</p>
+    </div>
+
+    <div class="grid-2">
+      <article class="card">
+        <h3>Windows 11 (x64)<span class="badge-live">Primary</span></h3>
+        <p>Clone the repo, configure <code>.env</code>, and launch the floating system-tray companion directly from source:</p>
+        <pre class="code-block"><code>git clone https://github.com/garvit-arora/doit-sarvam.git
+cd doit-sarvam
+npm install
+# Fill SARVAM_API_KEY (+ Azure OpenAI or Gemini) in .env
+npm run dev</code></pre>
+      </article>
+      <article class="card">
+        <h3>Global shortcuts &amp; verification<span class="badge-soon">Built-in</span></h3>
+        <p>Every action can be triggered, paused, or stopped from anywhere on Windows:</p>
+        <pre class="code-block"><code>Ctrl + Shift + Space   Toggle hands-free voice
+Ctrl + Shift + D       Open tray popover &amp; modes
+Ctrl + Shift + X       Emergency stop &amp; release keys
+Ctrl + Shift + ,       Settings &amp; memory controls</code></pre>
+      </article>
+    </div>
+  </section>
+
+  <section id="faq" class="section wrap">
+    <div class="section-head">
+      <h2>Frequently asked <em>questions</em></h2>
+    </div>
+
+    <div class="faq-list">
+      <details class="faq-item" open>
+        <summary>What leaves my computer?</summary>
+        <p>Nothing is captured or sent before you grant microphone and screen consent. Voice clips go to Sarvam <code>saaras:v4</code> only while listening, and screenshots go to your configured vision provider (Azure OpenAI, Gemini, or Anthropic) only during active Drive-mode visual tasks. Raw screenshot and audio retention are disabled by default.</p>
+      </details>
+      <details class="faq-item">
+        <summary>Does DOIT have a traditional chatbot window?</summary>
+        <p>No. It launches directly into the Windows system tray with a floating frosted-glass <code>Control computer</code> pill. Click the mic and it collapses to just the animated two-color logo (whitish glass idle, bluish glass speaking). Transparent areas outside the pill are click-through.</p>
+      </details>
+      <details class="faq-item">
+        <summary>How do I switch vision to Azure OpenAI gpt-6.2-sol?</summary>
+        <p>Set <code>AZURE_OPENAI_API_KEY</code>, <code>AZURE_OPENAI_ENDPOINT</code>, and <code>AZURE_OPENAI_DEPLOYMENT=gpt-6.2-sol</code> in <code>.env</code> and restart DOIT. It automatically prioritizes Azure OpenAI over Gemini and Anthropic.</p>
+      </details>
+      <details class="faq-item">
+        <summary>How does interruption work?</summary>
+        <p>If you move your mouse more than 42 px while DOIT is operating the screen, it automatically pauses with “Paused — waiting for you…”. Once your mouse stays still for 1.6 seconds, DOIT captures a fresh screenshot and resumes from what is actually on screen now.</p>
+      </details>
+    </div>
+
+    <div class="cta-box">
+      <h2>Speak. Delegate. Done.</h2>
+      <p>Built by Genome Labs for the Sarvam Year-End Hackathon — Stop Procrastinating track.</p>
+      <a class="btn btn-primary" href="https://github.com/garvit-arora/doit-sarvam" target="_blank" rel="noreferrer">Open GitHub Repository</a>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>DOIT by Genome Labs · Sarvam Year-End Hackathon</span>
+    <span>
+      <a href="#features">Features</a> ·
+      <a href="#modes">Modes</a> ·
+      <a href="#install">Install</a> ·
+      <a href="#faq">FAQ</a> ·
+      <a href="https://github.com/garvit-arora/doit-sarvam" target="_blank" rel="noreferrer">GitHub</a>
+    </span>
+  </div>
+</footer>
+
+<script>
+function copyInstall(btn) {
+  var text = document.getElementById('cmd-copy').textContent;
+  navigator.clipboard.writeText(text).then(function() {
+    var old = btn.textContent;
+    btn.textContent = 'Copied';
+    setTimeout(function() { btn.textContent = old; }, 1400);
+  });
+}
+</script>
+</body>
+</html>

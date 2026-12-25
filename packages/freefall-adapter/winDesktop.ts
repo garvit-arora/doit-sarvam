@@ -1,0 +1,701 @@
+// Ultra-low-latency Windows 11 desktop automation & screen observation engine for DOIT.
+// Uses a single persistent, pre-compiled warm PowerShell Win32 worker over stdin/stdout JSON lines
+// instead of cold-spawning powershell.exe + Add-Type on every action (~15x-40x faster).
+
+import { spawn, type ChildProcessWithoutNullStreams } from 'child_process'
+import type { CursorSpeed } from '../shared/types'
+
+export interface WinActionResult {
+  ok: boolean
+  action: string
+  summary: string
+  error?: string
+  data?: Record<string, unknown>
+}
+
+export interface ForegroundWindowInfo {
+  ok: boolean
+  hwnd: number
+  title: string
+  processName: string
+}
+
+const APP_ALLOWLIST: Record<string, string> = {
+  notepad: 'notepad.exe',
+  calc: 'calc.exe',
+  calculator: 'calc.exe',
+  paint: 'mspaint.exe',
+  mspaint: 'mspaint.exe',
+  explorer: 'explorer.exe',
+  'file explorer': 'explorer.exe',
+  files: 'explorer.exe',
+  chrome: 'chrome',
+  'google chrome': 'chrome',
+  edge: 'msedge',
+  'microsoft edge': 'msedge',
+  browser: 'msedge',
+  vscode: 'code',
+  'vs code': 'code',
+  code: 'code',
+  terminal: 'wt.exe',
+  powershell: 'powershell.exe',
+  cmd: 'cmd.exe',
+  settings: 'ms-settings:',
+  word: 'winword',
+  excel: 'excel',
+  powerpoint: 'powerpnt'
+}
+
+let mouseButtonHeld = false
+
+const WORKER_SCRIPT = `
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type @"
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public struct DOIT_POINT { public int X; public int Y; }
+public class DoitNative {
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int count);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+  [DllImport("user32.dll")] public static extern bool GetCursorPos(out DOIT_POINT lpPoint);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, int dx, int dy, uint dwData, int dwExtraInfo);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+}
+"@
+$ws = New-Object -ComObject WScript.Shell
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+[Console]::InputEncoding = [System.Text.Encoding]::UTF8
+[Console]::Out.WriteLine('{"ready":true}')
+[Console]::Out.Flush()
+
+while ($null -ne ($line = [Console]::In.ReadLine())) {
+  if ([string]::IsNullOrWhiteSpace($line)) { continue }
+  $reqId = ''
+  try {
+    $req = $line | ConvertFrom-Json
+    $reqId = [string]$req.id
+    $cmd = [string]$req.cmd
+    $out = @{ id = $reqId; ok = $true }
+
+    switch ($cmd) {
+      'fg' {
+        $h = [DoitNative]::GetForegroundWindow()
+        $sb = New-Object System.Text.StringBuilder 256
+        [DoitNative]::GetWindowText($h, $sb, 256) | Out-Null
+        $pidOut = 0
+        [DoitNative]::GetWindowThreadProcessId($h, [ref]$pidOut) | Out-Null
+        $pname = ''
+        try { $pname = (Get-Process -Id $pidOut -ErrorAction SilentlyContinue).ProcessName } catch {}
+        $out.hwnd = $h.ToInt64()
+        $out.processName = $pname
+        $out.title = $sb.ToString()
+      }
+      'focus' {
+        $out.focused = [bool]$ws.AppActivate([string]$req.target)
+      }
+      'start_menu' {
+        [System.Windows.Forms.SendKeys]::SendWait('^{ESC}')
+        $out.summary = 'Opened Windows Start menu.'
+      }
+      'open_app' {
+        Start-Process ([string]$req.target)
+        $out.summary = "Opened $($req.label)."
+      }
+      'open_url' {
+        Start-Process ([string]$req.url)
+        $out.summary = "Opened $($req.url)"
+      }
+      'type' {
+        [System.Windows.Forms.SendKeys]::SendWait([string]$req.keys)
+        $h = [DoitNative]::GetForegroundWindow()
+        $sb = New-Object System.Text.StringBuilder 256
+        [DoitNative]::GetWindowText($h, $sb, 256) | Out-Null
+        $out.title = $sb.ToString()
+      }
+      'hotkey' {
+        [System.Windows.Forms.SendKeys]::SendWait([string]$req.keys)
+      }
+      'cursor_pos' {
+        $p = New-Object DOIT_POINT
+        [DoitNative]::GetCursorPos([ref]$p) | Out-Null
+        $out.x = $p.X
+        $out.y = $p.Y
+      }
+      'click' {
+        $tx = [int]$req.x
+        $ty = [int]$req.y
+        $steps = [int]$req.steps
+        $delayMs = [int]$req.delayMs
+        $p = New-Object DOIT_POINT
+        [DoitNative]::GetCursorPos([ref]$p) | Out-Null
+        for ($i = 1; $i -le $steps; $i++) {
+          $cx = [int]($p.X + ($tx - $p.X) * ($i / [double]$steps))
+          $cy = [int]($p.Y + ($ty - $p.Y) * ($i / [double]$steps))
+          [DoitNative]::SetCursorPos($cx, $cy) | Out-Null
+          if ($delayMs -gt 0) { Start-Sleep -Milliseconds $delayMs }
+        }
+        [DoitNative]::mouse_event(0x0002, 0, 0, 0, 0)
+        Start-Sleep -Milliseconds 15
+        [DoitNative]::mouse_event(0x0004, 0, 0, 0, 0)
+      }
+      'drag' {
+        $fx = [int]$req.fx; $fy = [int]$req.fy
+        $tx = [int]$req.tx; $ty = [int]$req.ty
+        $steps = [int]$req.steps; $delayMs = [int]$req.delayMs
+        [DoitNative]::SetCursorPos($fx, $fy) | Out-Null
+        Start-Sleep -Milliseconds 20
+        [DoitNative]::mouse_event(0x0002, 0, 0, 0, 0)
+        for ($i = 1; $i -le $steps; $i++) {
+          $cx = [int]($fx + ($tx - $fx) * ($i / [double]$steps))
+          $cy = [int]($fy + ($ty - $fy) * ($i / [double]$steps))
+          [DoitNative]::SetCursorPos($cx, $cy) | Out-Null
+          if ($delayMs -gt 0) { Start-Sleep -Milliseconds $delayMs }
+        }
+        [DoitNative]::mouse_event(0x0004, 0, 0, 0, 0)
+      }
+      'scroll' {
+        [DoitNative]::mouse_event(0x0800, 0, 0, [int]$req.delta, 0)
+      }
+      'release' {
+        [DoitNative]::mouse_event(0x0004, 0, 0, 0, 0)
+        [DoitNative]::mouse_event(0x0010, 0, 0, 0, 0)
+        foreach ($vk in @(0x10, 0x11, 0x12, 0x5B)) {
+          [DoitNative]::keybd_event($vk, 0, 0x0002, [UIntPtr]::Zero)
+        }
+      }
+      'capture' {
+        if ($req.hasBounds) {
+          $bounds = New-Object System.Drawing.Rectangle([int]$req.x, [int]$req.y, [int]$req.w, [int]$req.h)
+        } else {
+          $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+        }
+        $bmp = New-Object System.Drawing.Bitmap($bounds.Width, $bounds.Height)
+        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        $g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+        $ms = New-Object System.IO.MemoryStream
+        $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+        $out.width = $bounds.Width
+        $out.height = $bounds.Height
+        $out.base64Png = [Convert]::ToBase64String($ms.ToArray())
+        $g.Dispose(); $bmp.Dispose(); $ms.Dispose()
+      }
+      default {
+        $out.ok = $false
+        $out.error = "Unknown worker command: $cmd"
+      }
+    }
+    [Console]::Out.WriteLine(($out | ConvertTo-Json -Compress))
+    [Console]::Out.Flush()
+  } catch {
+    $errOut = @{ id = $reqId; ok = $false; error = $_.Exception.Message } | ConvertTo-Json -Compress
+    [Console]::Out.WriteLine($errOut)
+    [Console]::Out.Flush()
+  }
+}
+`
+
+interface PendingCall {
+  resolve: (data: Record<string, unknown>) => void
+  reject: (err: Error) => void
+  timer: NodeJS.Timeout
+}
+
+class WinAutomationWorker {
+  private proc: ChildProcessWithoutNullStreams | null = null
+  private readyPromise: Promise<void> | null = null
+  private pending = new Map<string, PendingCall>()
+  private buffer = ''
+  private seq = 0
+
+  private ensureStarted(): Promise<void> {
+    if (this.proc && !this.proc.killed && this.readyPromise) {
+      return this.readyPromise
+    }
+
+    this.readyPromise = new Promise<void>((resolveReady, rejectReady) => {
+      const encoded = Buffer.from(WORKER_SCRIPT, 'utf16le').toString('base64')
+      const proc = spawn(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-STA', '-EncodedCommand', encoded],
+        { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }
+      )
+      this.proc = proc
+      let ready = false
+
+      const onData = (chunk: Buffer) => {
+        this.buffer += chunk.toString('utf8')
+        let nl = this.buffer.indexOf('\n')
+        while (nl >= 0) {
+          const raw = this.buffer.slice(0, nl).trim()
+          this.buffer = this.buffer.slice(nl + 1)
+          nl = this.buffer.indexOf('\n')
+          if (!raw || !raw.startsWith('{')) continue
+          try {
+            const msg = JSON.parse(raw) as Record<string, unknown>
+            if (msg.ready && !ready) {
+              ready = true
+              resolveReady()
+              continue
+            }
+            const id = String(msg.id || '')
+            const pending = this.pending.get(id)
+            if (pending) {
+              this.pending.delete(id)
+              clearTimeout(pending.timer)
+              pending.resolve(msg)
+            }
+          } catch {
+            // ignore non-JSON diagnostic lines
+          }
+        }
+      }
+
+      proc.stdout.on('data', onData)
+      proc.on('exit', () => {
+        this.proc = null
+        this.readyPromise = null
+        for (const p of this.pending.values()) {
+          clearTimeout(p.timer)
+          p.reject(new Error('WinAutomationWorker exited'))
+        }
+        this.pending.clear()
+        if (!ready) rejectReady(new Error('WinAutomationWorker failed to start'))
+      })
+      proc.on('error', (err) => {
+        if (!ready) rejectReady(err)
+      })
+    })
+
+    return this.readyPromise
+  }
+
+  async warmup(): Promise<void> {
+    await this.ensureStarted()
+  }
+
+  async call(cmd: string, payload: Record<string, unknown> = {}, timeoutMs = 10_000): Promise<Record<string, unknown>> {
+    await this.ensureStarted()
+    const id = String(++this.seq)
+    return new Promise<Record<string, unknown>>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id)
+        reject(new Error(`Worker command "${cmd}" timed out`))
+      }, timeoutMs)
+      this.pending.set(id, { resolve, reject, timer })
+      try {
+        this.proc!.stdin.write(`${JSON.stringify({ id, cmd, ...payload })}\n`)
+      } catch (err) {
+        this.pending.delete(id)
+        clearTimeout(timer)
+        reject(err instanceof Error ? err : new Error(String(err)))
+      }
+    })
+  }
+
+  shutdown(): void {
+    try {
+      this.proc?.kill()
+    } catch {
+      // ignore
+    }
+    this.proc = null
+    this.readyPromise = null
+  }
+}
+
+const worker = new WinAutomationWorker()
+
+export function warmupWinWorker(): Promise<void> {
+  return worker.warmup().catch(() => {})
+}
+
+export function shutdownWinWorker(): void {
+  worker.shutdown()
+}
+
+function escapeSendKeys(text: string): string {
+  return text.replace(/([+^%~(){}[\]])/g, '{$1}')
+}
+
+/**
+ * Normalize human-readable hotkey names (e.g. "Ctrl+L", "Enter", "CTRL+SHIFT+T")
+ * into Windows Forms SendKeys syntax (e.g. "^l", "{ENTER}", "^+t").
+ */
+export function normalizeHotkey(keys: string): string {
+  const raw = keys.trim()
+  if (!raw) return ''
+  // Already in SendKeys syntax like ^l, {ENTER}, %{TAB}
+  if (/^[\^+%]/.test(raw) || /^\{[A-Z0-9_]+\}$/i.test(raw)) {
+    return raw
+  }
+  const upper = raw.toUpperCase()
+  const specials: Record<string, string> = {
+    ENTER: '{ENTER}',
+    RETURN: '{ENTER}',
+    TAB: '{TAB}',
+    ESC: '{ESC}',
+    ESCAPE: '{ESC}',
+    BACKSPACE: '{BACKSPACE}',
+    BS: '{BACKSPACE}',
+    DELETE: '{DELETE}',
+    DEL: '{DELETE}',
+    UP: '{UP}',
+    DOWN: '{DOWN}',
+    LEFT: '{LEFT}',
+    RIGHT: '{RIGHT}',
+    HOME: '{HOME}',
+    END: '{END}',
+    PGUP: '{PGUP}',
+    PGDN: '{PGDN}',
+    SPACE: ' '
+  }
+  if (specials[upper]) return specials[upper]
+
+  if (raw.includes('+')) {
+    const parts = raw.split('+').map((p) => p.trim()).filter(Boolean)
+    let mods = ''
+    let main = parts.pop() || ''
+    for (const p of parts) {
+      const pm = p.toUpperCase()
+      if (pm === 'CTRL' || pm === 'CONTROL') mods += '^'
+      else if (pm === 'ALT') mods += '%'
+      else if (pm === 'SHIFT') mods += '+'
+    }
+    const mainUpper = main.toUpperCase()
+    const mainKey = specials[mainUpper] || (main.length === 1 ? main.toLowerCase() : `{${mainUpper}}`)
+    return `${mods}${mainKey}`
+  }
+
+  return raw
+}
+
+/**
+ * Split text that accidentally embeds SendKeys tokens like "{ENTER}", "{TAB}",
+ * or raw newlines so literal text is typed and control keys are actually pressed.
+ */
+export function splitTextAndControlKeys(text: string): Array<{ kind: 'text' | 'key'; value: string }> {
+  const segments: Array<{ kind: 'text' | 'key'; value: string }> = []
+  const re = /(\{ENTER\}|\{RETURN\}|\{TAB\}|\{ESC\}|\{ESCAPE\}|\{BACKSPACE\}|\r\n|\n|\r)/gi
+  let lastIndex = 0
+  let match: RegExpExecArray | null
+  while ((match = re.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      segments.push({ kind: 'text', value: text.slice(lastIndex, match.index) })
+    }
+    const tok = match[0]
+    if (tok === '\r\n' || tok === '\n' || tok === '\r') {
+      segments.push({ kind: 'key', value: '{ENTER}' })
+    } else {
+      segments.push({ kind: 'key', value: normalizeHotkey(tok) })
+    }
+    lastIndex = re.lastIndex
+  }
+  if (lastIndex < text.length) {
+    segments.push({ kind: 'text', value: text.slice(lastIndex) })
+  }
+  return segments
+}
+
+function speedToSteps(speed: CursorSpeed): { steps: number; delayMs: number } {
+  if (speed === 'slow') return { steps: 16, delayMs: 12 }
+  if (speed === 'fast') return { steps: 6, delayMs: 5 }
+  return { steps: 10, delayMs: 8 }
+}
+
+export async function getCursorPos(): Promise<{ ok: boolean; x: number; y: number }> {
+  try {
+    const res = await worker.call('cursor_pos', {}, 2500)
+    return {
+      ok: Boolean(res.ok),
+      x: Number(res.x || 0),
+      y: Number(res.y || 0)
+    }
+  } catch {
+    return { ok: false, x: 0, y: 0 }
+  }
+}
+
+export async function getForegroundWindow(): Promise<ForegroundWindowInfo> {
+  try {
+    const res = await worker.call('fg', {}, 4000)
+    return {
+      ok: Boolean(res.ok),
+      hwnd: Number(res.hwnd || 0),
+      processName: String(res.processName || ''),
+      title: String(res.title || '')
+    }
+  } catch {
+    return { ok: false, hwnd: 0, title: '', processName: '' }
+  }
+}
+
+export async function focusProcessWindow(processName: string): Promise<boolean> {
+  try {
+    const target = processName.replace(/\.exe$/i, '')
+    const res = await worker.call('focus', { target }, 3000)
+    return Boolean(res.focused)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Fast polling focus wait — resolves immediately when the window appears
+ * instead of blindly sleeping 1100ms.
+ */
+export async function waitForProcessWindow(processName: string, timeoutMs = 1500): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (await focusProcessWindow(processName)) return true
+    await new Promise((r) => setTimeout(r, 35))
+  }
+  return false
+}
+
+export async function releaseAllHeldInputs(): Promise<WinActionResult> {
+  mouseButtonHeld = false
+  try {
+    const res = await worker.call('release', {}, 3000)
+    return {
+      ok: Boolean(res.ok),
+      action: 'release_inputs',
+      summary: 'Released all held mouse buttons and modifier keys.',
+      error: res.error ? String(res.error) : undefined
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      action: 'release_inputs',
+      summary: 'Failed to release held inputs.',
+      error: err instanceof Error ? err.message : String(err)
+    }
+  }
+}
+
+export async function openWindowsStartMenu(): Promise<WinActionResult> {
+  try {
+    const res = await worker.call('start_menu', {}, 4000)
+    return {
+      ok: Boolean(res.ok),
+      action: 'open_start_menu',
+      summary: String(res.summary || 'Opened Windows Start menu.')
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      action: 'open_start_menu',
+      summary: 'Failed to open Start menu.',
+      error: err instanceof Error ? err.message : String(err)
+    }
+  }
+}
+
+export async function openAllowedApp(appName: string): Promise<WinActionResult> {
+  const key = appName.trim().toLowerCase()
+  const target = APP_ALLOWLIST[key]
+  if (!target) {
+    return {
+      ok: false,
+      action: 'open_app',
+      summary: `App "${appName}" is not in the allowlist.`,
+      error: 'APP_NOT_ALLOWLISTED'
+    }
+  }
+  try {
+    const res = await worker.call('open_app', { target, label: appName }, 5000)
+    return {
+      ok: Boolean(res.ok),
+      action: 'open_app',
+      summary: String(res.summary || `Opened ${appName}.`)
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      action: 'open_app',
+      summary: `Could not open ${appName}.`,
+      error: err instanceof Error ? err.message : String(err)
+    }
+  }
+}
+
+export async function openUrlInBrowser(url: string): Promise<WinActionResult> {
+  const clean = url.trim()
+  if (!/^https?:\/\//i.test(clean)) {
+    return { ok: false, action: 'open_url', summary: 'Only http/https URLs are permitted.' }
+  }
+  try {
+    const res = await worker.call('open_url', { url: clean }, 5000)
+    return { ok: Boolean(res.ok), action: 'open_url', summary: String(res.summary || `Opened ${clean}`) }
+  } catch (err) {
+    return {
+      ok: false,
+      action: 'open_url',
+      summary: `Failed to open ${clean}`,
+      error: err instanceof Error ? err.message : String(err)
+    }
+  }
+}
+
+export async function typeTextIntoActiveWindow(text: string): Promise<WinActionResult> {
+  if (!text) return { ok: false, action: 'type_text', summary: 'Empty text.' }
+  try {
+    const segments = splitTextAndControlKeys(text.slice(0, 600))
+    let title = ''
+    let pressedKeys = 0
+    for (const seg of segments) {
+      if (seg.kind === 'text') {
+        const keys = escapeSendKeys(seg.value)
+        const res = await worker.call('type', { keys }, 6000)
+        if (!res.ok) {
+          return { ok: false, action: 'type_text', summary: 'Failed to type text.', error: String(res.error || '') }
+        }
+        title = String(res.title || title)
+      } else {
+        const res = await worker.call('hotkey', { keys: seg.value }, 4000)
+        if (!res.ok) {
+          return { ok: false, action: 'type_text', summary: `Failed to press ${seg.value}.`, error: String(res.error || '') }
+        }
+        pressedKeys += 1
+      }
+    }
+    return {
+      ok: true,
+      action: 'type_text',
+      summary: `Typed ${text.length} char(s)${pressedKeys > 0 ? ` + ${pressedKeys} key(s)` : ''} into "${title || 'active window'}".`,
+      data: { windowTitle: title }
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      action: 'type_text',
+      summary: 'Failed to type text.',
+      error: err instanceof Error ? err.message : String(err)
+    }
+  }
+}
+
+export async function pressHotkey(keys: string): Promise<WinActionResult> {
+  try {
+    const normalized = normalizeHotkey(keys)
+    const res = await worker.call('hotkey', { keys: normalized }, 4000)
+    return { ok: Boolean(res.ok), action: 'press_key', summary: `Pressed hotkey ${normalized}.` }
+  } catch (err) {
+    return {
+      ok: false,
+      action: 'press_key',
+      summary: `Failed to press ${keys}.`,
+      error: err instanceof Error ? err.message : String(err)
+    }
+  }
+}
+
+export async function clickAtScreenPosition(
+  x: number,
+  y: number,
+  speed: CursorSpeed = 'fast'
+): Promise<WinActionResult> {
+  const { steps, delayMs } = speedToSteps(speed)
+  try {
+    const res = await worker.call('click', { x: Math.round(x), y: Math.round(y), steps, delayMs }, 5000)
+    return { ok: Boolean(res.ok), action: 'click_at', summary: `Clicked at (${Math.round(x)}, ${Math.round(y)}).` }
+  } catch (err) {
+    return {
+      ok: false,
+      action: 'click_at',
+      summary: 'Click failed.',
+      error: err instanceof Error ? err.message : String(err)
+    }
+  }
+}
+
+export async function dragOnScreen(
+  fromX: number,
+  fromY: number,
+  toX: number,
+  toY: number,
+  speed: CursorSpeed = 'fast'
+): Promise<WinActionResult> {
+  const { steps, delayMs } = speedToSteps(speed)
+  mouseButtonHeld = true
+  try {
+    const res = await worker.call(
+      'drag',
+      { fx: Math.round(fromX), fy: Math.round(fromY), tx: Math.round(toX), ty: Math.round(toY), steps, delayMs },
+      6000
+    )
+    return {
+      ok: Boolean(res.ok),
+      action: 'drag',
+      summary: `Dragged (${Math.round(fromX)},${Math.round(fromY)}) → (${Math.round(toX)},${Math.round(toY)}).`
+    }
+  } catch (err) {
+    await releaseAllHeldInputs()
+    return {
+      ok: false,
+      action: 'drag',
+      summary: 'Drag failed; released mouse button.',
+      error: err instanceof Error ? err.message : String(err)
+    }
+  } finally {
+    mouseButtonHeld = false
+  }
+}
+
+export async function scrollWheel(deltaY: number): Promise<WinActionResult> {
+  try {
+    const delta = Math.max(-1200, Math.min(1200, Math.round(deltaY)))
+    const res = await worker.call('scroll', { delta }, 3000)
+    return { ok: Boolean(res.ok), action: 'scroll', summary: `Scrolled wheel delta ${delta}.` }
+  } catch (err) {
+    return {
+      ok: false,
+      action: 'scroll',
+      summary: 'Scroll failed.',
+      error: err instanceof Error ? err.message : String(err)
+    }
+  }
+}
+
+export function isMouseHeld(): boolean {
+  return mouseButtonHeld
+}
+
+export async function captureScreenBase64Png(bounds?: {
+  x: number
+  y: number
+  width: number
+  height: number
+}): Promise<{
+  ok: boolean
+  width: number
+  height: number
+  base64Png?: string
+  error?: string
+}> {
+  try {
+    const payload = bounds
+      ? { hasBounds: true, x: Math.round(bounds.x), y: Math.round(bounds.y), w: Math.round(bounds.width), h: Math.round(bounds.height) }
+      : { hasBounds: false }
+    const res = await worker.call('capture', payload, 10_000)
+    if (!res.ok) {
+      return { ok: false, width: 0, height: 0, error: String(res.error || 'Capture failed') }
+    }
+    return {
+      ok: true,
+      width: Number(res.width || 0),
+      height: Number(res.height || 0),
+      base64Png: String(res.base64Png || '')
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      width: 0,
+      height: 0,
+      error: err instanceof Error ? err.message : String(err)
+    }
+  }
+}
