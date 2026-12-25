@@ -272,16 +272,25 @@ export class DoitWindowManager {
   openSettingsWindow(): BrowserWindow {
     if (!this.settingsWin || this.settingsWin.isDestroyed()) {
       const win = new BrowserWindow({
-        width: 468,
-        height: 560,
+        title: '',
+        width: 410,
+        height: 530,
         frame: false,
         transparent: true,
         resizable: false,
-        alwaysOnTop: false,
+        hasShadow: false,
+        roundedCorners: false,
+        alwaysOnTop: true,
         backgroundColor: '#00000000',
         webPreferences: this.commonWebPrefs()
       })
-      tryApplyAcrylic(win)
+      win.setBackgroundColor('#00000000')
+      win.on('blur', () => {
+        if (!win.isDestroyed()) win.setBackgroundColor('#00000000')
+      })
+      win.on('focus', () => {
+        if (!win.isDestroyed()) win.setBackgroundColor('#00000000')
+      })
       loadRoute(win, 'settings')
       win.on('close', (e) => {
         if (!this.quitting) {

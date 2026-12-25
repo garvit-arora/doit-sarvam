@@ -6,175 +6,213 @@ interface SettingsOverlayProps {
   snapshot: RuntimeSnapshot | null
 }
 
-const COLORS = ['#2ea8e6', '#ec643f', '#34d399', '#f5a524', '#e54865']
+const COLORS = ['#38bdf8', '#fb7185', '#34d399', '#fbbf24', '#a78bfa']
 
 export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ snapshot }) => {
-  const connText =
-    snapshot?.sarvamState === 'connected'
-      ? 'Sarvam connected (remote service)'
-      : 'Local offline mode (no remote SARVAM_API_KEY configured)'
+  const connected = snapshot?.sarvamState === 'connected'
 
   return (
-    <div className="w-full h-full p-2">
+    <div className="w-full h-full p-2.5 bg-transparent select-none">
       <div
-        className="w-full h-full rounded-[16px] flex flex-col overflow-hidden border border-white/10"
-        style={{ background: '#1e2025', boxShadow: '0 22px 48px rgba(0,0,0,0.55)' }}
+        className="w-full h-full rounded-[22px] flex flex-col overflow-hidden"
+        style={{
+          background: '#000000',
+          border: '1px solid rgba(255, 255, 255, 0.12)',
+          boxShadow: '0 24px 60px rgba(0, 0, 0, 0.72)'
+        }}
       >
-        <div className="px-4 py-3 border-b border-[#262930] flex items-center justify-between app-drag">
-          <span className="text-[14px] font-bold text-[#f3f4f6]">Settings</span>
+        {/* Minimal header */}
+        <div className="px-5 pt-4 pb-3 flex items-center justify-between border-b border-white/[0.08] app-drag">
+          <div className="flex items-center gap-2.5">
+            <span className="text-[15px] font-semibold tracking-[-0.02em] text-white">
+              Settings
+            </span>
+            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-white/[0.06] text-white/75">
+              <span
+                className="w-1.5 h-1.5 rounded-full"
+                style={{ backgroundColor: connected ? '#34d399' : '#71717a' }}
+              />
+              {connected ? 'Connected' : 'Offline'}
+            </span>
+          </div>
           <button
             type="button"
             onClick={() => window.DOIT?.hideSettings()}
-            className="app-no-drag w-7 h-7 rounded-md flex items-center justify-center hover:bg-white/[0.08] text-[#9aa0ac] cursor-pointer"
+            aria-label="Close settings"
+            className="app-no-drag w-7 h-7 rounded-full flex items-center justify-center bg-white/[0.06] hover:bg-white/[0.14] text-white/70 hover:text-white transition-colors cursor-pointer"
           >
-            <X className="w-4 h-4" />
+            <X className="w-3.5 h-3.5" />
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-4 space-y-4 text-[12px]">
-          {/* Model & Provider */}
-          <Section title="Model & Provider">
-            <div className="rounded-[12px] border border-[#262930] bg-[#16181c] p-3 space-y-2.5">
-              <div className="text-[12px] font-medium text-[#e4e7ec]">{connText}</div>
-              <div className="grid grid-cols-2 gap-2">
-                <label className="space-y-1">
-                  <span className="text-[10.5px] text-[#8e939e]">Reasoning</span>
-                  <select
-                    value={snapshot?.modelConfig?.chatModel || 'sarvam-105b'}
-                    onChange={(e) => window.DOIT?.updateModelConfig({ chatModel: e.target.value })}
-                    className="w-full h-[30px] rounded-[7px] bg-[#1e2025] border border-[#2e3138] px-2 text-[11.5px] font-mono text-white outline-none"
-                  >
-                    <option value="sarvam-105b">sarvam-105b</option>
-                    <option value="sarvam-105b-conversations">sarvam-105b-conversations</option>
-                  </select>
-                </label>
-                <label className="space-y-1">
-                  <span className="text-[10.5px] text-[#8e939e]">Voice Output</span>
-                  <select
-                    value={snapshot?.modelConfig?.ttsModel || 'bulbul:v4-flash'}
-                    onChange={(e) => window.DOIT?.updateModelConfig({ ttsModel: e.target.value })}
-                    className="w-full h-[30px] rounded-[7px] bg-[#1e2025] border border-[#2e3138] px-2 text-[11.5px] font-mono text-white outline-none"
-                  >
-                    <option value="bulbul:v4-flash">bulbul:v4-flash</option>
-                    <option value="bulbul:v3">bulbul:v3</option>
-                  </select>
-                </label>
-              </div>
-              <div className="text-[11px] text-[#8e939e]">
-                Developer-managed credentials only. Raw API keys are never displayed here.
-              </div>
+        {/* Pure-black minimal body */}
+        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5 text-[12.5px]">
+          {/* Models */}
+          <section className="space-y-2.5">
+            <div className="text-[10.5px] font-medium uppercase tracking-[0.08em] text-white/40">
+              Models
             </div>
-          </Section>
-
-          {/* Display, Cursor Speed & Annotations */}
-          <Section title="Display & Guidance">
-            <div className="rounded-[12px] border border-[#262930] bg-[#16181c] p-3 space-y-2.5">
-              <label className="block space-y-1">
-                <span className="text-[10.5px] text-[#8e939e]">Target Display</span>
+            <div className="grid grid-cols-2 gap-2.5">
+              <label className="space-y-1.5">
+                <span className="text-[11px] text-white/55">Reasoning</span>
                 <select
-                  value={snapshot?.selectedDisplayId || ''}
-                  onChange={(e) => window.DOIT?.selectDisplay(e.target.value)}
-                  className="w-full h-[30px] rounded-[7px] bg-[#1e2025] border border-[#2e3138] px-2 text-[11.5px] text-white outline-none"
+                  value={snapshot?.modelConfig?.chatModel || 'sarvam-105b-conversations'}
+                  onChange={(e) => window.DOIT?.updateModelConfig({ chatModel: e.target.value })}
+                  className="w-full h-[34px] rounded-[10px] bg-[#0d0d10] border border-white/[0.10] hover:border-white/[0.20] px-2.5 text-[11.5px] font-mono text-white outline-none transition-colors cursor-pointer"
                 >
-                  {(snapshot?.displays || []).map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.label} ({Math.round(d.scaleFactor * 100)}%)
-                    </option>
-                  ))}
+                  <option value="sarvam-105b-conversations">105b-conv</option>
+                  <option value="sarvam-105b">sarvam-105b</option>
                 </select>
               </label>
+              <label className="space-y-1.5">
+                <span className="text-[11px] text-white/55">Voice Output</span>
+                <select
+                  value={snapshot?.modelConfig?.ttsModel || 'bulbul:v3'}
+                  onChange={(e) => window.DOIT?.updateModelConfig({ ttsModel: e.target.value })}
+                  className="w-full h-[34px] rounded-[10px] bg-[#0d0d10] border border-white/[0.10] hover:border-white/[0.20] px-2.5 text-[11.5px] font-mono text-white outline-none transition-colors cursor-pointer"
+                >
+                  <option value="bulbul:v3">bulbul:v3</option>
+                  <option value="bulbul:v4-flash">bulbul:v4-flash</option>
+                </select>
+              </label>
+            </div>
+            <div className="text-[11px] text-white/40 leading-relaxed">
+              Developer-managed credentials. Raw keys are never exposed here.
+            </div>
+          </section>
 
-              <div className="flex items-center justify-between">
-                <span className="text-[#e4e7ec]">Cursor speed</span>
-                <div className="flex gap-1">
-                  {(['slow', 'normal', 'fast'] as CursorSpeed[]).map((sp) => (
+          <div className="h-px bg-white/[0.07]" />
+
+          {/* Display & Cursor */}
+          <section className="space-y-3">
+            <div className="text-[10.5px] font-medium uppercase tracking-[0.08em] text-white/40">
+              Display &amp; Cursor
+            </div>
+
+            <label className="block space-y-1.5">
+              <span className="text-[11px] text-white/55">Target display</span>
+              <select
+                value={snapshot?.selectedDisplayId || ''}
+                onChange={(e) => window.DOIT?.selectDisplay(e.target.value)}
+                className="w-full h-[34px] rounded-[10px] bg-[#0d0d10] border border-white/[0.10] hover:border-white/[0.20] px-2.5 text-[11.5px] text-white outline-none transition-colors cursor-pointer"
+              >
+                {(snapshot?.displays || []).map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.label} ({Math.round(d.scaleFactor * 100)}%)
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <div className="flex items-center justify-between pt-0.5">
+              <span className="text-white/85">Cursor speed</span>
+              <div className="inline-flex p-0.5 rounded-full bg-white/[0.07] border border-white/[0.06]">
+                {(['slow', 'normal', 'fast'] as CursorSpeed[]).map((sp) => {
+                  const active = snapshot?.cursorSpeed === sp
+                  return (
                     <button
                       key={sp}
                       type="button"
                       onClick={() => window.DOIT?.setCursorSpeed(sp)}
-                      className="px-2.5 py-1 rounded-[6px] text-[11px] capitalize cursor-pointer"
+                      className="px-3 py-1 rounded-full text-[11px] capitalize transition-all cursor-pointer"
                       style={{
-                        backgroundColor: snapshot?.cursorSpeed === sp ? '#2ea8e6' : '#282b32',
-                        color: snapshot?.cursorSpeed === sp ? '#08131d' : '#c8ccd4',
-                        fontWeight: snapshot?.cursorSpeed === sp ? 600 : 400
+                        backgroundColor: active ? '#ffffff' : 'transparent',
+                        color: active ? '#000000' : 'rgba(255,255,255,0.65)',
+                        fontWeight: active ? 600 : 400
                       }}
                     >
                       {sp}
                     </button>
-                  ))}
-                </div>
+                  )
+                })}
               </div>
+            </div>
 
-              <div className="flex items-center justify-between">
-                <span className="text-[#e4e7ec]">Annotation color</span>
-                <div className="flex gap-1.5">
-                  {COLORS.map((c) => (
+            <div className="flex items-center justify-between pt-0.5">
+              <span className="text-white/85">Halo color</span>
+              <div className="flex items-center gap-2">
+                {COLORS.map((c) => {
+                  const selected = snapshot?.annotationColor === c
+                  return (
                     <button
                       key={c}
                       type="button"
                       onClick={() => window.DOIT?.setAnnotationColor(c)}
-                      className="w-5 h-5 rounded-full cursor-pointer border-2"
+                      className="w-5 h-5 rounded-full cursor-pointer transition-transform hover:scale-110"
                       style={{
                         backgroundColor: c,
-                        borderColor: snapshot?.annotationColor === c ? '#fff' : 'transparent'
+                        boxShadow: selected ? `0 0 0 2px #000, 0 0 0 3.5px ${c}` : 'none'
                       }}
                     />
-                  ))}
-                </div>
+                  )
+                })}
               </div>
             </div>
-          </Section>
+          </section>
 
-          {/* Permissions & Privacy */}
-          <Section title="Permissions & Privacy">
-            <div className="rounded-[12px] border border-[#262930] bg-[#16181c] p-3 space-y-2.5">
-              <label className="flex items-center justify-between cursor-pointer">
-                <span className="text-[#e4e7ec]">Microphone access consent</span>
-                <input
-                  type="checkbox"
-                  checked={snapshot?.micConsent ?? false}
-                  onChange={(e) => window.DOIT?.setConsent('mic', e.target.checked)}
-                />
-              </label>
-              <label className="flex items-center justify-between cursor-pointer">
-                <span className="text-[#e4e7ec]">Screen capture consent</span>
-                <input
-                  type="checkbox"
-                  checked={snapshot?.screenConsent ?? false}
-                  onChange={(e) => window.DOIT?.setConsent('screen', e.target.checked)}
-                />
-              </label>
-              <label className="flex items-center justify-between cursor-pointer">
-                <span className="text-[#e4e7ec]">
-                  Local memory ({snapshot?.memoryCount || 0} entries)
-                </span>
-                <input
-                  type="checkbox"
-                  checked={snapshot?.memoryEnabled ?? true}
-                  onChange={(e) => window.DOIT?.setMemoryEnabled(e.target.checked)}
-                />
-              </label>
-              <button
-                type="button"
-                onClick={() => window.DOIT?.clearMemory()}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-[7px] bg-[#e54865]/15 hover:bg-[#e54865]/25 text-[#f7a6b6] text-[11.5px] font-medium cursor-pointer"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                Delete stored memory
-              </button>
+          <div className="h-px bg-white/[0.07]" />
+
+          {/* Privacy & Permissions */}
+          <section className="space-y-3">
+            <div className="text-[10.5px] font-medium uppercase tracking-[0.08em] text-white/40">
+              Privacy
             </div>
-          </Section>
+
+            <ToggleRow
+              label="Microphone access"
+              checked={snapshot?.micConsent ?? false}
+              onChange={(val) => window.DOIT?.setConsent('mic', val)}
+            />
+            <ToggleRow
+              label="Screen capture"
+              checked={snapshot?.screenConsent ?? false}
+              onChange={(val) => window.DOIT?.setConsent('screen', val)}
+            />
+            <ToggleRow
+              label={`Local memory (${snapshot?.memoryCount || 0})`}
+              checked={snapshot?.memoryEnabled ?? true}
+              onChange={(val) => window.DOIT?.setMemoryEnabled(val)}
+            />
+
+            <button
+              type="button"
+              onClick={() => window.DOIT?.clearMemory()}
+              className="mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.06] hover:bg-[#ef4444]/20 border border-white/[0.08] hover:border-[#ef4444]/40 text-white/75 hover:text-[#fca5a5] text-[11.5px] font-medium transition-colors cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Clear stored memory
+            </button>
+          </section>
         </div>
       </div>
     </div>
   )
 }
 
-const Section: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
-  <section className="space-y-1.5">
-    <div className="text-[10.5px] font-semibold uppercase tracking-wider px-0.5 text-[#8e939e]">
-      {title}
-    </div>
-    {children}
-  </section>
+const ToggleRow: React.FC<{
+  label: string
+  checked: boolean
+  onChange: (next: boolean) => void
+}> = ({ label, checked, onChange }) => (
+  <button
+    type="button"
+    role="switch"
+    aria-checked={checked}
+    onClick={() => onChange(!checked)}
+    className="w-full flex items-center justify-between text-left cursor-pointer group"
+  >
+    <span className="text-white/85 group-hover:text-white transition-colors">{label}</span>
+    <span
+      className="relative w-9 h-5 rounded-full transition-colors duration-200 shrink-0"
+      style={{ backgroundColor: checked ? '#ffffff' : 'rgba(255,255,255,0.16)' }}
+    >
+      <span
+        className="absolute top-0.5 left-0.5 w-4 h-4 rounded-full transition-transform duration-200"
+        style={{
+          backgroundColor: checked ? '#000000' : 'rgba(255,255,255,0.85)',
+          transform: checked ? 'translateX(16px)' : 'translateX(0)'
+        }}
+      />
+    </span>
+  </button>
 )
