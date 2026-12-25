@@ -72,6 +72,8 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
   const lastTaskIdRef = useRef<string | null>(null)
   const continuousRef = useRef(continuous)
   continuousRef.current = continuous
+  const convoActiveRef = useRef(false)
+  const autoRestartTimerRef = useRef<number | null>(null)
 
   // Custom pointer-drag state (no -webkit-app-region: drag -> zero Windows DWM white strip!)
   const dragRef = useRef<{ active: boolean; moved: boolean; lastX: number; lastY: number }>({
@@ -247,13 +249,13 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
             const b64 = btoa(bin)
             const res = await window.DOIT.submitAudio(b64, mime).catch(() => ({ transcript: '', live: false }))
             setLiveTranscript(res.transcript || '')
-            if (continuousRef.current && !cancelled) {
+            if (continuousRef.current && convoActiveRef.current && !cancelled) {
               setTimeout(() => {
-                if (!cancelled) {
+                if (convoActiveRef.current && !cancelled) {
                   setLiveTranscript('')
                   window.DOIT?.toggleListening()
                 }
-              }, 250)
+              }, 90)
             }
           }
         }
@@ -354,6 +356,35 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
     }
   }, [isListening])
 
+  // Seamless continuous conversation: right after DOIT finishes responding/executing,
+  // automatically jump back into listening (fast, 120ms) until the user explicitly hits Stop!
+  useEffect(() => {
+    if (isListening) {
+      convoActiveRef.current = true
+      if (autoRestartTimerRef.current) {
+        clearTimeout(autoRestartTimerRef.current)
+        autoRestartTimerRef.current = null
+      }
+      return
+    }
+    if (state === 'idle' && convoActiveRef.current && continuousRef.current) {
+      if (autoRestartTimerRef.current) clearTimeout(autoRestartTimerRef.current)
+      autoRestartTimerRef.current = window.setTimeout(() => {
+        autoRestartTimerRef.current = null
+        if (convoActiveRef.current && continuousRef.current) {
+          setLiveTranscript('')
+          window.DOIT?.toggleListening()
+        }
+      }, 120)
+    }
+    return () => {
+      if (autoRestartTimerRef.current) {
+        clearTimeout(autoRestartTimerRef.current)
+        autoRestartTimerRef.current = null
+      }
+    }
+  }, [state, isListening])
+
   const toggleContinuous = () => {
     setContinuous((prev) => {
       const next = !prev
@@ -404,11 +435,17 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
     if (dragRef.current.moved) return
     dismissVoiceTip()
     setResultText(null)
+    convoActiveRef.current = true
     window.DOIT?.toggleListening()
   }
 
   const handleStop = () => {
     if (dragRef.current.moved) return
+    convoActiveRef.current = false
+    if (autoRestartTimerRef.current) {
+      clearTimeout(autoRestartTimerRef.current)
+      autoRestartTimerRef.current = null
+    }
     setIsSpeaking(false)
     setLiveTranscript('')
     window.DOIT?.stopAll()
