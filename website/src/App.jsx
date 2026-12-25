@@ -1,3 +1,8 @@
+import { useEffect } from "react"
+import gsap from "gsap"
+import { ScrollTrigger } from "gsap/ScrollTrigger"
+import { ScrollSmoother } from "gsap/ScrollSmoother"
+
 import NavigationAndWalletHero from "./sections/navigation-and-wallet-hero/App.jsx"
 import "./sections/navigation-and-wallet-hero/style.css"
 import ExploreEthereum from "./sections/explore-ethereum/App.jsx"
@@ -34,26 +39,70 @@ import "./sections/explore-family-download-call/style.css"
 import Footer from "./sections/footer/App.jsx"
 import "./sections/footer/style.css"
 
+gsap.registerPlugin(ScrollTrigger, ScrollSmoother)
+
 export default function App() {
+  useEffect(() => {
+    const ctx = gsap.context(() => {
+      // Create the smooth scroller FIRST!
+      const smoother = ScrollSmoother.create({
+        wrapper: "#smooth-wrapper",
+        content: "#smooth-content",
+        smooth: 2,
+        effects: true
+      })
+
+      // Pin .shape when it reaches the center of the viewport, for 300px
+      if (document.querySelector(".shape")) {
+        ScrollTrigger.create({
+          trigger: ".shape",
+          pin: true,
+          start: "center center",
+          end: "+=300"
+        })
+      }
+
+      // Smoothly scroll any button/link targeting a section with data-scroll-to
+      const onClick = (e) => {
+        const trigger = e.target.closest?.("[data-scroll-to]")
+        if (!trigger) return
+        const target = trigger.getAttribute("data-scroll-to")
+        if (target && document.querySelector(target)) {
+          e.preventDefault()
+          smoother.scrollTo(target, true, "center center")
+        }
+      }
+      document.addEventListener("click", onClick)
+      return () => {
+        document.removeEventListener("click", onClick)
+        smoother.kill()
+      }
+    })
+
+    return () => ctx.revert()
+  }, [])
+
   return (
-    <>
-      <div className="navigation-and-wallet-hero-root"><NavigationAndWalletHero /></div>
-      <div className="explore-ethereum-root"><ExploreEthereum /></div>
-      <div className="send-receive-and-swap-root"><SendReceiveAndSwap /></div>
-      <div className="nft-experience-root"><NftExperience /></div>
-      <div className="watch-wallets-root"><WatchWallets /></div>
-      <div className="understand-wallet-activity-root"><UnderstandWalletActivity /></div>
-      <div className="wallet-security-root"><WalletSecurity /></div>
-      <div className="onboarding-and-wallet-root"><OnboardingAndWallet /></div>
-      <div className="latest-from-family-root"><LatestFromFamily /></div>
-      <div className="details-and-real-time-root"><DetailsAndRealTime /></div>
-      <div className="protect-your-assets-root"><ProtectYourAssets /></div>
-      <div className="organise-your-wallet-root"><OrganiseYourWallet /></div>
-      <div className="see-everything-clearly-root"><SeeEverythingClearly /></div>
-      <div className="friends-of-family-root"><FriendsOfFamily /></div>
-      <div className="frequently-asked-questions-root"><FrequentlyAskedQuestions /></div>
-      <div className="explore-family-download-call-root"><ExploreFamilyDownloadCall /></div>
-      <div className="footer-root"><Footer /></div>
-    </>
+    <div id="smooth-wrapper">
+      <div id="smooth-content">
+        <div className="navigation-and-wallet-hero-root"><NavigationAndWalletHero /></div>
+        <div className="explore-ethereum-root"><ExploreEthereum /></div>
+        <div className="send-receive-and-swap-root"><SendReceiveAndSwap /></div>
+        <div className="nft-experience-root"><NftExperience /></div>
+        <div className="watch-wallets-root"><WatchWallets /></div>
+        <div className="understand-wallet-activity-root"><UnderstandWalletActivity /></div>
+        <div className="wallet-security-root"><WalletSecurity /></div>
+        <div className="onboarding-and-wallet-root"><OnboardingAndWallet /></div>
+        <div className="latest-from-family-root"><LatestFromFamily /></div>
+        <div className="details-and-real-time-root"><DetailsAndRealTime /></div>
+        <div className="protect-your-assets-root"><ProtectYourAssets /></div>
+        <div className="organise-your-wallet-root"><OrganiseYourWallet /></div>
+        <div className="see-everything-clearly-root"><SeeEverythingClearly /></div>
+        <div className="friends-of-family-root"><FriendsOfFamily /></div>
+        <div className="frequently-asked-questions-root"><FrequentlyAskedQuestions /></div>
+        <div className="explore-family-download-call-root"><ExploreFamilyDownloadCall /></div>
+        <div className="footer-root"><Footer /></div>
+      </div>
+    </div>
   )
 }
