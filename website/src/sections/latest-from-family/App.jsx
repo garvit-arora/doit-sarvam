@@ -21,7 +21,7 @@ export default function App() {
         <ul className="posts">
           {posts.map(post => <li key={post.slug}>
             <article className="post">
-              <a href={`https://github.com/garvit-arora/doit-sarvam#${post.slug}`}>
+              <div className="post-link">
                 <div className="post-content">
                   <div className="post-media">
                     <div className="image-container"><img src={`https://assets.21st.dev/42nd/studio/17ea4da7718178bf0430d298888b6928c63b2931f6ac4edddf53c83f6974bf35/media/${post.slug}.png`} alt={post.title} width="2160" height="1140" /></div>
@@ -32,7 +32,7 @@ export default function App() {
                     <p className="description">{post.description}</p>
                   </div>
                 </div>
-              </a>
+              </div>
             </article>
           </li>)}
         </ul>
