@@ -97,6 +97,7 @@ export class DoitWindowManager {
       type: 'toolbar',
       frame: false,
       thickFrame: false,
+      titleBarOverlay: false,
       roundedCorners: false,
       autoHideMenuBar: true,
       transparent: true,
@@ -276,9 +277,16 @@ export class DoitWindowManager {
         title: '',
         width: 410,
         height: 530,
+        type: 'toolbar',
         frame: false,
+        thickFrame: false,
+        titleBarOverlay: false,
         transparent: true,
         resizable: false,
+        maximizable: false,
+        minimizable: false,
+        fullscreenable: false,
+        autoHideMenuBar: true,
         hasShadow: false,
         roundedCorners: false,
         alwaysOnTop: true,
@@ -286,6 +294,7 @@ export class DoitWindowManager {
         webPreferences: this.commonWebPrefs()
       })
       win.setBackgroundColor('#00000000')
+      win.setMenuBarVisibility(false)
       win.on('blur', () => {
         if (!win.isDestroyed()) win.setBackgroundColor('#00000000')
       })

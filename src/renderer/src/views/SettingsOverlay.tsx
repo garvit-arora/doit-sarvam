@@ -22,7 +22,7 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ snapshot }) =>
         }}
       >
         {/* Minimal header */}
-        <div className="px-5 pt-4 pb-3 flex items-center justify-between border-b border-white/[0.08] app-drag">
+        <div className="px-5 pt-4 pb-3 flex items-center justify-between border-b border-white/[0.08]">
           <div className="flex items-center gap-2.5">
             <span className="text-[15px] font-semibold tracking-[-0.02em] text-white">
               Settings

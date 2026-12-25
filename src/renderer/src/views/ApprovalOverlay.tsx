@@ -29,7 +29,7 @@ export const ApprovalOverlay: React.FC<ApprovalOverlayProps> = ({ snapshot }) =>
 
   return (
     <div className="w-full h-full flex items-center justify-center p-2">
-      <div className="ff-pill h-[50px] px-2.5 rounded-full flex items-center gap-3 app-drag max-w-full">
+      <div className="ff-pill h-[50px] px-2.5 rounded-full flex items-center gap-3 max-w-full">
         {/* Amber Circular Countdown Ring */}
         <div className="relative w-[28px] h-[28px] flex items-center justify-center shrink-0">
           <svg width="28" height="28" className="-rotate-90">
