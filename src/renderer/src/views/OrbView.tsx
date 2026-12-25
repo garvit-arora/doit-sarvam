@@ -1,8 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Mic, X, ArrowLeft, Repeat } from 'lucide-react'
-import { DoitMark } from '../components/DoitMark'
+import { PokeballMark } from '../components/PokeballMark'
+import pikachuGif from '../assets/pokemon/pikachu.gif'
+import gengarGif from '../assets/pokemon/gengar.gif'
+import eeveeGif from '../assets/pokemon/eevee.gif'
 import { AdaptiveVad, analyzeFrequencyBins } from '../lib/voiceVad'
 import type { RuntimeSnapshot } from '../../../../packages/shared/types'
+
+const POKEMON_BUDDIES = [
+  { name: 'Pikachu', src: pikachuGif },
+  { name: 'Eevee', src: eeveeGif },
+  { name: 'Gengar', src: gengarGif }
+]
 
 interface OrbViewProps {
   snapshot: RuntimeSnapshot | null
@@ -35,6 +44,9 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
   const [isSpeaking, setIsSpeaking] = useState(false)
   const [amp, setAmp] = useState(0)
   const [docked, setDocked] = useState(true)
+  const [ballOpening, setBallOpening] = useState(false)
+  const [ballHovered, setBallHovered] = useState(false)
+  const [buddyIdx, setBuddyIdx] = useState(0)
 
   const streamRef = useRef<MediaStream | null>(null)
   const audioCtxRef = useRef<AudioContext | null>(null)
@@ -388,9 +400,19 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
   }
 
   const handlePeekClick = () => {
-    if (dragRef.current.moved) return
-    setDocked(false)
+    if (dragRef.current.moved || ballOpening) return
+    setBallOpening(true)
+    setTimeout(() => {
+      setBallOpening(false)
+      setDocked(false)
+    }, 320)
   }
+
+  const cycleBuddy = () => {
+    setBuddyIdx((i) => (i + 1) % POKEMON_BUDDIES.length)
+  }
+
+  const buddy = POKEMON_BUDDIES[buddyIdx]
 
   const statusText =
     state === 'awaiting'
@@ -407,43 +429,67 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
       }`}
     >
       {showDockedPeek ? (
-        /* DOCKED RIGHT-EDGE PEEK: Clearly visible animated logo peeking from right edge */
-        <button
-          type="button"
-          data-interactive="true"
-          onPointerDown={startPointerDrag}
-          onClick={handlePeekClick}
-          title="Click to open DOIT · Hold & drag to reposition"
-          className="group relative mt-10 flex items-center justify-center cursor-pointer border-0 outline-none select-none rounded-l-full"
-          style={{
-            width: '68px',
-            height: '68px',
-            background: 'rgba(15, 23, 42, 0.72)',
-            backdropFilter: 'blur(16px)',
-            boxShadow: '0 8px 28px rgba(0, 0, 0, 0.42), inset 1px 1px 0 rgba(255, 255, 255, 0.18)',
-            borderLeft: '1px solid rgba(255, 255, 255, 0.16)',
-            borderTop: '1px solid rgba(255, 255, 255, 0.16)',
-            borderBottom: '1px solid rgba(255, 255, 255, 0.16)',
-            transform: 'translateX(12px) rotate(-8deg)',
-            transition: 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)'
-          }}
-          onMouseEnter={(e) => {
-            e.currentTarget.style.transform = 'translateX(0px) rotate(0deg) scale(1.05)'
-          }}
-          onMouseLeave={(e) => {
-            e.currentTarget.style.transform = 'translateX(12px) rotate(-8deg)'
-          }}
+        /* DOCKED RIGHT-EDGE POKEBALL: Hover shows "Got any questions?" popup; click triggers wobble & summons buddy */
+        <div
+          className="relative mt-10 flex items-center gap-2"
+          onMouseEnter={() => setBallHovered(true)}
+          onMouseLeave={() => setBallHovered(false)}
         >
-          <DoitMark size={44} speaking={false} state="idle" />
-        </button>
+          {ballHovered && !ballOpening && (
+            <div
+              className="relative px-3.5 py-2 rounded-[14px] text-[12.5px] font-medium text-white whitespace-nowrap shadow-2xl pointer-events-none pokemon-pop"
+              style={{
+                background: '#000000',
+                border: '1px solid rgba(255,255,255,0.14)'
+              }}
+            >
+              Got any questions?
+              <span
+                className="w-2.5 h-2.5 rotate-45 absolute top-1/2 -right-[5px] -translate-y-1/2"
+                style={{
+                  background: '#000000',
+                  borderRight: '1px solid rgba(255,255,255,0.14)',
+                  borderTop: '1px solid rgba(255,255,255,0.14)'
+                }}
+              />
+            </div>
+          )}
+          <button
+            type="button"
+            data-interactive="true"
+            onPointerDown={startPointerDrag}
+            onClick={handlePeekClick}
+            aria-label="Got any questions? Click to open DOIT"
+            className="group relative flex items-center justify-center cursor-pointer border-0 bg-transparent outline-none select-none shrink-0"
+            style={{
+              width: '68px',
+              height: '68px',
+              transform: ballOpening
+                ? 'translateX(-6px) scale(1.1)'
+                : ballHovered
+                ? 'translateX(0px) rotate(0deg) scale(1.06)'
+                : 'translateX(12px) rotate(-10deg)',
+              transition: 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)'
+            }}
+          >
+            <PokeballMark size={50} opening={ballOpening} speaking={false} />
+          </button>
+        </div>
       ) : isListening ? (
-        /* MIC ACTIVE: ONLY the animated two-color glass logo (drag anywhere, click to stop) */
+        /* MIC ACTIVE: Pokemon + glowing Pokeball (drag anywhere, click to stop) */
         <div
           data-interactive="true"
           onPointerDown={startPointerDrag}
-          className="flex flex-col items-center justify-center pt-2 cursor-grab active:cursor-grabbing"
+          className="flex flex-col items-center justify-center pt-1 cursor-grab active:cursor-grabbing"
         >
-          <div className="relative w-[92px] h-[92px] flex items-center justify-center">
+          <img
+            src={buddy.src}
+            alt={buddy.name}
+            draggable={false}
+            className="w-[54px] h-[54px] object-contain pointer-events-none pokemon-work mb-1"
+            style={{ imageRendering: 'pixelated' }}
+          />
+          <div className="relative w-[76px] h-[76px] flex items-center justify-center">
             {isSpeaking && (
               <>
                 <span
@@ -470,7 +516,7 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
               title="Click to stop & return to Control computer · Hold & drag to move"
               className="relative cursor-pointer transition-transform hover:scale-105"
             >
-              <DoitMark size={48} speaking={isSpeaking} state="idle" />
+              <PokeballMark size={48} speaking={isSpeaking} />
             </button>
           </div>
 
@@ -499,14 +545,17 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
         <div
           data-interactive="true"
           onPointerDown={startPointerDrag}
-          className="flex flex-col items-center gap-1.5 pt-1 cursor-grab active:cursor-grabbing"
+          className="flex flex-col items-end gap-1.5 pt-1 cursor-grab active:cursor-grabbing"
         >
-          <div className="relative w-[76px] h-[64px] flex items-center justify-center">
-            <DoitMark
-              size={42}
-              speaking={logoIsBlue}
-              state={state === 'awaiting' ? 'paused' : 'idle'}
+          <div className="relative flex items-end gap-2 pr-2">
+            <img
+              src={buddy.src}
+              alt={buddy.name}
+              draggable={false}
+              className="w-[56px] h-[56px] object-contain pointer-events-none pokemon-work"
+              style={{ imageRendering: 'pixelated' }}
             />
+            <PokeballMark size={30} speaking={logoIsBlue} />
           </div>
 
           <div className="skydive-status-pill h-[36px] pl-3.5 pr-1.5 rounded-full flex items-center gap-2.5">
@@ -528,8 +577,34 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
           </div>
         </div>
       ) : (
-        /* IDLE STATE: Clean glassmorphic "Control computer" pill — hold & drag anywhere! */
-        <div className="relative flex flex-col items-center">
+        /* OPENED STATE: Pokemon pops out asking what work it can help with + Control computer pill right below */
+        <div className="relative flex flex-col items-end gap-2">
+          <div data-interactive="true" className="flex items-end gap-2 pr-1 pokemon-pop">
+            <div
+              className="rounded-[14px] px-3 py-2 text-[12.5px] font-medium text-white shadow-xl"
+              style={{
+                background: '#000000',
+                border: '1px solid rgba(255,255,255,0.14)'
+              }}
+            >
+              What work can I help with?
+            </div>
+            <button
+              type="button"
+              onClick={cycleBuddy}
+              title={`${buddy.name} — click to switch buddy`}
+              className="cursor-pointer bg-transparent border-0 p-0 hover:scale-110 transition-transform"
+            >
+              <img
+                src={buddy.src}
+                alt={buddy.name}
+                draggable={false}
+                className="w-[54px] h-[54px] object-contain"
+                style={{ imageRendering: 'pixelated' }}
+              />
+            </button>
+          </div>
+
           <div className="relative" data-interactive="true">
             <form
               onSubmit={handleSubmit}
@@ -542,7 +617,7 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
                 title="Click to speak · Hold & drag to move anywhere"
                 className="w-[28px] h-[28px] rounded-full flex items-center justify-center shrink-0 cursor-pointer hover:bg-white/[0.08]"
               >
-                <DoitMark size={21} speaking={false} state="idle" />
+                <PokeballMark size={22} speaking={false} />
               </button>
               <input
                 value={command}

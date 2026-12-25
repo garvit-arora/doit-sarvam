@@ -1,6 +1,6 @@
 {
   "name": "doit",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "DOIT — Autonomous Personal Execution OS by Genome Labs",
   "author": "Genome Labs",
   "main": "./out/main/index.js",

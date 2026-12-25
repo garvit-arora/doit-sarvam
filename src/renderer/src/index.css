@@ -156,3 +156,36 @@ body,
   background: rgba(255, 255, 255, 0.18);
   border-radius: 999px;
 }
+
+/* Pokeball click wobble + Pokemon pop-out & working animations */
+@keyframes pokeball-wobble {
+  0% { transform: rotate(0deg) scale(1); }
+  20% { transform: rotate(-22deg) scale(1.1); }
+  45% { transform: rotate(20deg) scale(1.14); }
+  70% { transform: rotate(-12deg) scale(1.08); }
+  100% { transform: rotate(0deg) scale(1); }
+}
+
+@keyframes pokemon-pop {
+  0% { opacity: 0; transform: translateY(18px) scale(0.25); }
+  60% { opacity: 1; transform: translateY(-6px) scale(1.1); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes pokemon-work {
+  0%, 100% { transform: translateY(0) rotate(-3deg); }
+  50% { transform: translateY(-7px) rotate(3deg); }
+}
+
+.pokeball-wobble {
+  transform-origin: 50% 50%;
+  animation: pokeball-wobble 340ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.pokemon-pop {
+  animation: pokemon-pop 380ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.pokemon-work {
+  animation: pokemon-work 640ms ease-in-out infinite;
+}
