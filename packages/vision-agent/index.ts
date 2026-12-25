@@ -19,7 +19,7 @@ import { mapNormalizedToDisplay } from '../freefall-adapter/coordinates'
 import type { CursorSpeed, DisplayInfo } from '../shared/types'
 
 export interface VisionActionStep {
-  action: 'click' | 'type' | 'hotkey' | 'scroll' | 'open_app' | 'open_url' | 'done' | 'ask'
+  action: 'click' | 'fill' | 'type' | 'hotkey' | 'scroll' | 'open_app' | 'open_url' | 'done' | 'ask'
   x?: number // normalized 0..1
   y?: number // normalized 0..1
   text?: string
@@ -79,9 +79,16 @@ const SYSTEM_PROMPT = [
   'You are DOIT, a fast human-like Windows 11 visual computer-use agent.',
   'Given a user goal, the history of actions already taken, and a screenshot of the CURRENT screen,',
   'return ONLY a single valid JSON object for the NEXT atomic action:',
-  '{ "action": "click"|"type"|"hotkey"|"scroll"|"open_app"|"open_url"|"done"|"ask", "x": 0..1, "y": 0..1, "text": string, "keys": string, "appName": string, "url": string, "deltaY": number, "label": "short 2-5 word status", "answer": "optional concise answer when done or ask" }',
+  '{ "action": "click"|"fill"|"type"|"hotkey"|"scroll"|"open_app"|"open_url"|"done"|"ask", "x": 0..1, "y": 0..1, "text": string, "keys": string, "appName": string, "url": string, "deltaY": number, "label": "short 2-5 word status", "answer": "optional concise answer when done or ask" }',
   'Rules:',
-  '- Always react to WHAT IS ACTUALLY ON SCREEN right now. If the user changed something or navigated manually, adapt from the current screenshot.',
+  '- Always read and react to WHAT IS ACTUALLY ON SCREEN right now (text, receipts, PDFs, tables, forms, labels, buttons, side-by-side windows). If the user changed something manually, adapt from the fresh screenshot.',
+  '- Form reading & filling:',
+  '  * Carefully read exact values from the visible source (receipt, document, email, webpage, or user prompt) before typing.',
+  '  * Use action="fill" with (x, y) and "text" to click an input field, select-all (Ctrl+A), clear it, and type the exact value in ONE fast step!',
+  '  * Never invent or guess missing personal info, dates, IDs, or payment details — use action="ask" if a required field value is missing or ambiguous.',
+  '  * For checkboxes, radio buttons, and dropdowns, use action="click" on the exact option/box.',
+  '  * If a form continues below the fold, use action="scroll" with deltaY=-420 to reveal the remaining fields.',
+  '  * NEVER type into password, OTP, CVV, or card-number fields — use action="ask" instead.',
   '- Behave like a fast, real human operating the computer:',
   '  1. If Chrome is not already open/focused, use action="open_app" with appName="chrome".',
   '  2. To navigate, use action="hotkey" with keys="^l" (Ctrl+L) to focus the address bar, then action="type" with ONLY the clean URL (e.g. "mail.google.com"), then in the NEXT step use action="hotkey" with keys="{ENTER}".',
@@ -89,8 +96,8 @@ const SYSTEM_PROMPT = [
   '  4. NEVER use Gmail "?view=cm" or pre-filled URL shortcuts. Always visually locate and click real buttons on screen (Compose, To, Subject, Body, Search box, etc.) using normalized 0.0..1.0 (x, y) coordinates.',
   '- x and y are normalized 0.0..1.0 coordinates inside the provided screenshot.',
   '- NEVER click Send/Submit/Pay/Delete without using action="ask" first.',
-  '- When the goal is complete, return action="done" with a short concise answer.',
-  '- Keep label short (e.g. "Click Compose", "Focus address bar", "Press Enter", "Type subject").'
+  '- When reading/answering a question or finishing a form, return action="done" with a short concise answer summarizing what was read or filled.',
+  '- Keep label short (e.g. "Fill Total amount", "Click Compose", "Scroll form down").'
 ].join('\n')
 
 function buildAzureUrl(creds: Extract<VisionCreds, { provider: 'azure' }>): string {
@@ -263,7 +270,7 @@ async function waitIfUserInterrupting(
 export async function runVisualComputerLoop(
   goal: string,
   callbacks: VisionLoopCallbacks,
-  maxSteps = 14
+  maxSteps = 25
 ): Promise<{ ok: boolean; summary: string; screenshots: number }> {
   if (!hasVisionKey()) {
     return {
@@ -346,6 +353,20 @@ export async function runVisualComputerLoop(
         const res = await clickAtScreenPosition(pt.x, pt.y, callbacks.cursorSpeed)
         lastAgentPos = { x: Math.round(pt.x), y: Math.round(pt.y) }
         history.push(`${i + 1}. click (${step.x.toFixed(2)}, ${step.y.toFixed(2)}) — ${res.summary}`)
+      } else if (step.action === 'fill' && typeof step.x === 'number' && typeof step.y === 'number' && typeof step.text === 'string') {
+        const pt = mapNormalizedToDisplay(step.x, step.y, callbacks.display)
+        lastHintNorm = { x: step.x, y: step.y }
+        callbacks.onCursorHint({ x: step.x, y: step.y, label: step.label, active: true })
+        await new Promise((r) => setTimeout(r, 180))
+        await clickAtScreenPosition(pt.x, pt.y, callbacks.cursorSpeed)
+        lastAgentPos = { x: Math.round(pt.x), y: Math.round(pt.y) }
+        await new Promise((r) => setTimeout(r, 90))
+        await pressHotkey('^a')
+        await new Promise((r) => setTimeout(r, 40))
+        await pressHotkey('{BACKSPACE}')
+        await new Promise((r) => setTimeout(r, 40))
+        const res = await typeTextIntoActiveWindow(step.text)
+        history.push(`${i + 1}. fill (${step.x.toFixed(2)}, ${step.y.toFixed(2)}) "${step.text.slice(0, 40)}" — ${res.summary}`)
       } else if (step.action === 'type' && step.text) {
         callbacks.onCursorHint({ x: lastHintNorm.x, y: lastHintNorm.y, label: step.label, active: true })
         const res = await typeTextIntoActiveWindow(step.text)
