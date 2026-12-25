@@ -29,6 +29,7 @@ function shouldShowResultCard(intent: string, status: string): boolean {
 const ONBOARD_KEY = 'doit_onboarded_v2'
 const VOICE_TIP_KEY = 'doit_voice_tip_dismissed_v2'
 const CONTINUOUS_KEY = 'doit_continuous_listen_v1'
+const DEFAULT_BUDDY_KEY = 'doit_default_buddy_v1'
 
 export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
   const [command, setCommand] = useState('')
@@ -46,7 +47,11 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
   const [docked, setDocked] = useState(true)
   const [ballOpening, setBallOpening] = useState(false)
   const [ballHovered, setBallHovered] = useState(false)
-  const [buddyIdx, setBuddyIdx] = useState(0)
+  const [contextMenuOpen, setContextMenuOpen] = useState(false)
+  const [buddyIdx, setBuddyIdx] = useState(() => {
+    const saved = Number(localStorage.getItem(DEFAULT_BUDDY_KEY) || '0')
+    return Number.isFinite(saved) && saved >= 0 && saved < POKEMON_BUDDIES.length ? saved : 0
+  })
 
   const streamRef = useRef<MediaStream | null>(null)
   const audioCtxRef = useRef<AudioContext | null>(null)
@@ -409,8 +414,45 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
   }
 
   const cycleBuddy = () => {
-    setBuddyIdx((i) => (i + 1) % POKEMON_BUDDIES.length)
+    setBuddyIdx((i) => {
+      const next = (i + 1) % POKEMON_BUDDIES.length
+      localStorage.setItem(DEFAULT_BUDDY_KEY, String(next))
+      return next
+    })
   }
+
+  const selectBuddy = (idx: number) => {
+    setBuddyIdx(idx)
+    localStorage.setItem(DEFAULT_BUDDY_KEY, String(idx))
+    setContextMenuOpen(false)
+  }
+
+  const openContextMenu = (e: React.MouseEvent) => {
+    e.preventDefault()
+    e.stopPropagation()
+    setBallHovered(false)
+    setContextMenuOpen(true)
+  }
+
+  // Close custom right-click menu on Escape or click outside
+  useEffect(() => {
+    if (!contextMenuOpen) return
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setContextMenuOpen(false)
+    }
+    const onDown = (ev: MouseEvent) => {
+      const target = ev.target as HTMLElement | null
+      if (!target?.closest('[data-context-menu="true"]')) {
+        setContextMenuOpen(false)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('mousedown', onDown)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('mousedown', onDown)
+    }
+  }, [contextMenuOpen])
 
   const buddy = POKEMON_BUDDIES[buddyIdx]
 
@@ -429,13 +471,14 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
       }`}
     >
       {showDockedPeek ? (
-        /* DOCKED RIGHT-EDGE POKEBALL: Hover shows "Got any questions?" popup; click triggers wobble & summons buddy */
+        /* DOCKED RIGHT-EDGE POKEBALL: Hover shows "Got any questions?" popup; click summons buddy; right-click opens menu */
         <div
           className="relative mt-10 flex items-center gap-2"
-          onMouseEnter={() => setBallHovered(true)}
+          onMouseEnter={() => { if (!contextMenuOpen) setBallHovered(true) }}
           onMouseLeave={() => setBallHovered(false)}
+          onContextMenu={openContextMenu}
         >
-          {ballHovered && !ballOpening && (
+          {ballHovered && !ballOpening && !contextMenuOpen && (
             <div
               className="relative px-3.5 py-2 rounded-[14px] text-[12.5px] font-medium text-white whitespace-nowrap shadow-2xl pointer-events-none pokemon-pop"
               style={{
@@ -579,7 +622,7 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
       ) : (
         /* OPENED STATE: Pokemon pops out asking what work it can help with + Control computer pill right below */
         <div className="relative flex flex-col items-end gap-2">
-          <div data-interactive="true" className="flex items-end gap-2 pr-1 pokemon-pop">
+          <div data-interactive="true" onContextMenu={openContextMenu} className="flex items-end gap-2 pr-1 pokemon-pop">
             <div
               className="rounded-[14px] px-3 py-2 text-[12.5px] font-medium text-white shadow-xl"
               style={{
@@ -729,6 +772,84 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
           <div className="skydive-result-card rounded-[16px] px-4 py-3.5 text-[14px] font-semibold leading-snug text-white whitespace-pre-wrap">
             {resultText}
           </div>
+        </div>
+      )}
+
+      {contextMenuOpen && (
+        <div
+          data-interactive="true"
+          data-context-menu="true"
+          className="fixed top-4 right-4 z-50 w-[196px] rounded-[16px] p-1.5 shadow-2xl"
+          style={{
+            background: '#000000',
+            border: '1px solid rgba(255,255,255,0.14)'
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setContextMenuOpen(false)
+              setDocked(!docked)
+            }}
+            className="w-full px-3 py-1.5 rounded-[10px] text-left text-[12.5px] font-medium text-white hover:bg-white/[0.10] transition-colors cursor-pointer"
+          >
+            {docked ? 'Open DOIT' : 'Hide to right edge'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setContextMenuOpen(false)
+              window.DOIT?.openSettings()
+            }}
+            className="w-full px-3 py-1.5 rounded-[10px] text-left text-[12.5px] text-white/85 hover:bg-white/[0.10] hover:text-white transition-colors cursor-pointer"
+          >
+            Settings
+          </button>
+
+          <div className="my-1.5 h-px bg-white/[0.10]" />
+          <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-white/40">
+            Default buddy
+          </div>
+
+          {POKEMON_BUDDIES.map((b, i) => {
+            const active = i === buddyIdx
+            return (
+              <button
+                key={b.name}
+                type="button"
+                onClick={() => selectBuddy(i)}
+                className="w-full px-2.5 py-1.5 rounded-[10px] flex items-center justify-between text-[12.5px] transition-colors cursor-pointer hover:bg-white/[0.10]"
+                style={{
+                  color: active ? '#38bdf8' : 'rgba(255,255,255,0.85)',
+                  fontWeight: active ? 600 : 400
+                }}
+              >
+                <span className="flex items-center gap-2">
+                  <img
+                    src={b.src}
+                    alt={b.name}
+                    className="w-5 h-5 object-contain"
+                    style={{ imageRendering: 'pixelated' }}
+                  />
+                  {b.name}
+                </span>
+                {active && <span className="w-1.5 h-1.5 rounded-full bg-[#38bdf8]" />}
+              </button>
+            )
+          })}
+
+          <div className="my-1.5 h-px bg-white/[0.10]" />
+          <button
+            type="button"
+            onClick={() => {
+              setContextMenuOpen(false)
+              window.DOIT?.quit()
+            }}
+            className="w-full px-3 py-1.5 rounded-[10px] text-left text-[12.5px] text-[#fca5a5] hover:bg-[#ef4444]/20 transition-colors cursor-pointer"
+          >
+            Quit DOIT
+          </button>
         </div>
       )}
     </div>
