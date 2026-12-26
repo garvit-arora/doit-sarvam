@@ -16,10 +16,17 @@ export interface DoitAPI {
   pauseToggle: () => Promise<RuntimeSnapshot>
   submitIntent: (text: string) => Promise<RuntimeSnapshot>
   submitAudio: (base64: string, mimeType: string) => Promise<{ transcript: string; live: boolean }>
+  startRealtimeListen?: () => Promise<{ ok: boolean; live: boolean }>
+  stopRealtimeListen?: () => Promise<boolean>
+  sttChunk?: (audio: string) => void
+  onSttEvent?: (
+    cb: (payload: { type: 'partial' | 'final' | 'speech' | 'offline'; text?: string }) => void
+  ) => () => void
   replyApproval: (approvalId: string, approved: boolean, value?: string) => Promise<boolean>
   setSpeakingState?: (speaking: boolean) => Promise<boolean>
   moveOrbBy?: (dx: number, dy: number) => Promise<boolean>
   setOrbClickThrough?: (ignore: boolean) => Promise<boolean>
+  focusOrb?: () => Promise<boolean>
   setMode: (mode: ExecutionMode) => Promise<RuntimeSnapshot>
   setCursorSpeed: (speed: CursorSpeed) => Promise<RuntimeSnapshot>
   setAnnotationColor: (color: string) => Promise<RuntimeSnapshot>
@@ -41,6 +48,7 @@ export interface DoitAPI {
   listSkills: () => Promise<ReusableSkill[]>
   setStartup: (enabled: boolean) => Promise<RuntimeSnapshot>
   runDemoTask: () => Promise<RuntimeSnapshot>
+  setOnboardingDemo?: (active: boolean) => Promise<boolean>
   onSnapshot: (cb: (snap: RuntimeSnapshot) => void) => () => void
   onSpeakAudio?: (cb: (payload: { audioBase64: string; mimeType: string; text: string }) => void) => () => void
 }

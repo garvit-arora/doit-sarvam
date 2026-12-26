@@ -4,7 +4,7 @@
 import { PolicyEngine } from '../policy-engine'
 import { SarvamProvider } from '../sarvam-provider'
 import { selectExecutionRoute } from '../tool-router'
-import { resolveAllowedAppName } from '../freefall-adapter/winDesktop'
+import { resolveAllowedAppName, resolveWindowsPathRequest } from '../freefall-adapter/winDesktop'
 import type { ExecutionMode, TaskRecord, TaskStep } from '../shared/types'
 
 export async function planResponsibility(
@@ -267,6 +267,20 @@ function buildDeterministicSteps(intent: string): Array<{
 
   // Clean trailing punctuation (?, !, .) so natural speech like "Hey, can you open my Chrome?" matches cleanly!
   const cleanedIntent = intent.trim().replace(/[?!.]+$/g, '').trim()
+
+  const requestedPath = resolveWindowsPathRequest(cleanedIntent)
+  if (requestedPath) {
+    return [
+      {
+        title: `Open ${requestedPath.split('\\').pop() || 'folder'}`,
+        description: `Open ${requestedPath} in Windows.`,
+        forceRoute: 'os-accessibility',
+        forceTool: 'win_open_path',
+        usesDesktopControl: true,
+        args: { path: requestedPath, label: requestedPath }
+      }
+    ]
+  }
 
   // Real "open/launch/start/switch to (my|the)? <app> [and type <text>]" workflow (English + Hindi/Hinglish)
   const isAppLaunchVerb =

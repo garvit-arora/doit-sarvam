@@ -3,11 +3,26 @@
 
 import { app, ipcMain, screen } from 'electron'
 import { join } from 'path'
-import { SarvamProvider } from '../../packages/sarvam-provider'
+import { DOIT_STT_KEYTERMS, RealtimeSttSession, SarvamProvider } from '../../packages/sarvam-provider'
 import { FreefallAdapter } from '../../packages/freefall-adapter'
 import { pressHotkey, scrollWheel } from '../../packages/freefall-adapter/winDesktop'
 import { getActiveVisionProviderLabel } from '../../packages/vision-agent'
 import { matchInstantCommand } from '../../packages/command-grammar'
+import {
+  CONVERSATION_IDLE_MS,
+  ConversationBrain,
+  clipSpoken,
+  detectReplyLanguage,
+  isAffirmativeReply,
+  isBareGreeting,
+  isNegativeReply,
+  looksLikeClarifyingQuestion,
+  looksLikeFailedActionFollowUp,
+  looksLikeIndependentRequest,
+  polishDisplayAnswer,
+  shouldAnswerPendingAsk
+} from '../../packages/brain'
+import { applySpokenCorrection, mergeVoicePieces, voiceHoldMs } from '../../packages/shared/voiceTurn'
 import { PolicyEngine } from '../../packages/policy-engine'
 import { WorkflowMemoryStore } from '../../packages/workflow-memory'
 import { planResponsibility } from '../../packages/openclaw-adapter'
@@ -16,6 +31,7 @@ import { DEFAULT_SHORTCUTS, registerDoitShortcuts } from './shortcuts'
 import { DoitWindowManager } from './windows'
 import type {
   ApprovalRequest,
+  CompanionReply,
   CompanionState,
   CursorSpeed,
   DisplayInfo,
@@ -25,6 +41,13 @@ import type {
   ScreenAnnotation,
   ShortcutConfig
 } from '../../packages/shared/types'
+
+function prettyOpenLabel(raw: string): string {
+  const clean = raw.trim()
+  if (!clean) return 'it'
+  if (/[\\/]/.test(clean)) return clean.split(/[\\/]/).filter(Boolean).pop() || clean
+  return clean.replace(/\b\w/g, (ch) => ch.toUpperCase())
+}
 
 export class DoitRuntime {
   public sarvam: SarvamProvider
@@ -37,6 +60,7 @@ export class DoitRuntime {
   public companionState: CompanionState = 'idle'
   public companionLabel = 'Ready'
   public lastError: string | null = null
+  public lastReply: CompanionReply | null = null
   public mode: ExecutionMode = 'drive'
   public cursorSpeed: CursorSpeed = 'normal'
   public annotationColor = '#2ea8e6'
@@ -57,6 +81,15 @@ export class DoitRuntime {
   private queueRunning = false
   private modelConfig: ModelConfig
   private sweepTimer: NodeJS.Timeout
+  private brain = new ConversationBrain()
+  private pendingBrainAsk: ((reply: { approved: boolean; value?: string; abandoned?: boolean }) => void) | null = null
+  private askStartedAt = 0
+  private realtimeStt: RealtimeSttSession | null = null
+  private lastFinalTranscript = ''
+  private lastFinalAt = 0
+  private onboardingDemo = false
+  private pendingVoiceText = ''
+  private pendingVoiceTimer: NodeJS.Timeout | null = null
 
   setSpeakingCallback(cb: (speaking: boolean) => void): void {
     this.onSpeakingChange = cb
@@ -91,15 +124,19 @@ export class DoitRuntime {
           this.setCompanion('idle', 'Blocked')
         } else if (task.status === 'COMPLETED' || task.status === 'CANCELLED' || task.status === 'PLANNED') {
           this.lastError = null
+          if (task.status === 'COMPLETED' && task.spokenSummary) {
+            this.lastReply = {
+              kind: 'answer',
+              title: 'Done',
+              text: polishDisplayAnswer(task.spokenSummary)
+            }
+          }
           this.setCompanion(this.micActive ? 'listening' : 'idle', this.micActive ? 'Listening…' : 'Ready')
         }
         this.emitSnapshot()
       },
       onApprovalNeeded: (approval) => {
-        this.activeApproval = approval
-        this.setCompanion('awaiting', 'Waiting for confirmation…')
-        this.windows.showApprovalOverlay()
-        this.emitSnapshot()
+        this.presentAsk(approval)
       },
       onCursorHint: (hint) => {
         this.cursorTarget = hint
@@ -138,6 +175,14 @@ export class DoitRuntime {
           this.windows.hideCursorOverlay()
         }
         this.emitSnapshot()
+      }
+      if (this.activeApproval && this.askStartedAt && now - this.askStartedAt >= CONVERSATION_IDLE_MS) {
+        this.abandonActiveAsk()
+        this.brain.clear()
+        if (this.taskEngine.isVisualLoopActive()) this.taskEngine.stopTask()
+        this.setCompanion(this.micActive ? 'listening' : 'idle', this.micActive ? 'Listening…' : 'Ready')
+      } else {
+        this.brain.expireIfIdle(now)
       }
     }, 1000)
   }
@@ -201,6 +246,7 @@ export class DoitRuntime {
       companionState: this.companionState,
       companionLabel: this.companionLabel,
       lastError: this.lastError,
+      lastReply: this.lastReply,
       mode: this.mode,
       cursorSpeed: this.cursorSpeed,
       annotationColor: this.annotationColor,
@@ -246,6 +292,7 @@ export class DoitRuntime {
   toggleListening(): void {
     if (this.micActive) {
       this.micActive = false
+      void this.stopRealtimeListen()
       this.setCompanion('idle', 'Ready')
     } else {
       this.micActive = true
@@ -256,7 +303,12 @@ export class DoitRuntime {
 
   emergencyStop(): void {
     this.micActive = false
+    void this.stopRealtimeListen()
     this.activeApproval = null
+    this.askStartedAt = 0
+    this.pendingBrainAsk?.({ approved: false })
+    this.pendingBrainAsk = null
+    this.brain.clear()
     this.taskQueue = []
     this.windows.hideApprovalOverlay()
     this.clearAnnotations()
@@ -268,6 +320,7 @@ export class DoitRuntime {
   async submitIntent(text: string, source: 'voice' | 'hotkey' = 'voice'): Promise<void> {
     const clean = text.trim()
     if (!clean) return
+    if (this.onboardingDemo) return
 
     // 1. Voice emergency stop ("stop", "ruko", "band karo", "cancel") halts everything immediately
     if (/^(stop|stop it|stop everything|ruko|band karo|cancel|abort)[!?. ]*$/i.test(clean)) {
@@ -275,14 +328,36 @@ export class DoitRuntime {
       return
     }
 
-    // 2. OpenAI Skydive-style live mid-task voice redirection when visual Brain is actively running!
-    if (this.taskEngine.isVisualLoopActive()) {
-      this.taskEngine.queueLiveRedirect(clean)
-      this.setCompanion('executing', `Redirect: ${clean.slice(0, 26)}`)
-      return
+    if (this.brain.expireIfIdle()) {
+      if (this.activeApproval) this.abandonActiveAsk()
     }
 
-    // 3. Freefall-style <1ms Instant Command Grammar (zero LLM calls, zero screenshots!)
+    // 2. If DOIT is waiting on a question, treat the next utterance as the answer
+    // unless the user clearly started a new request such as Hi or What is 2+2?
+    if (this.activeApproval) {
+      console.log(`[DOIT] awaiting reply: "${clean}" answerAsk=${shouldAnswerPendingAsk(clean)}`)
+      if (shouldAnswerPendingAsk(clean)) {
+        this.answerActiveAsk(clean)
+        return
+      }
+      this.abandonActiveAsk()
+      this.brain.clear()
+      if (this.taskEngine.isVisualLoopActive()) this.taskEngine.stopTask()
+    }
+
+    // 3. Live mid-task redirection, unless the user clearly started a new request.
+    if (this.taskEngine.isVisualLoopActive()) {
+      if (looksLikeIndependentRequest(clean)) {
+        this.taskEngine.stopTask()
+        this.brain.clear()
+      } else {
+        this.taskEngine.queueLiveRedirect(clean)
+        this.setCompanion('executing', `Redirect: ${clean.slice(0, 26)}`)
+        return
+      }
+    }
+
+    // 4. Freefall-style <1ms Instant Command Grammar (zero LLM calls, zero screenshots!)
     const instant = matchInstantCommand(clean)
     if (instant && this.mode === 'drive') {
       this.setCompanion('executing', instant.label)
@@ -295,7 +370,7 @@ export class DoitRuntime {
       return
     }
 
-    // 4. Fast FIFO task queue so rapid voice/typed commands are never dropped
+    // 5. Fast FIFO task queue so rapid voice/typed commands are never dropped
     // Keep micActive intact during continuous voice sessions so the user can keep talking smoothly!
     this.taskQueue.push({ text: clean, source })
     this.lastError = null
@@ -304,11 +379,117 @@ export class DoitRuntime {
     }
   }
 
+  private presentAsk(approval: ApprovalRequest): void {
+    this.activeApproval = approval
+    this.askStartedAt = Date.now()
+    this.setCompanion('awaiting', approval.question.slice(0, 42))
+    this.windows.hideApprovalOverlay()
+    const orb = this.windows.orbWin
+    if (orb && !orb.isDestroyed()) {
+      orb.setIgnoreMouseEvents(false, { forward: true })
+      orb.show()
+      orb.focus()
+    }
+    this.emitSnapshot()
+    void this.speakReply(approval.question)
+  }
+
+  private answerActiveAsk(text: string): void {
+    const approval = this.activeApproval
+    if (!approval) return
+    if (isNegativeReply(text)) {
+      this.resolveActiveAsk(false)
+      return
+    }
+    if (isAffirmativeReply(text)) {
+      this.resolveActiveAsk(true, text)
+      return
+    }
+    this.resolveActiveAsk(true, text)
+  }
+
+  private resolveActiveAsk(approved: boolean, value?: string): boolean {
+    const approval = this.activeApproval
+    if (!approval) return false
+    let ok = this.taskEngine.resolveApproval(approval.id, approved, value)
+    if (!ok && this.pendingBrainAsk) {
+      this.pendingBrainAsk({ approved, value })
+      this.pendingBrainAsk = null
+      ok = true
+    }
+    if (ok) {
+      this.activeApproval = null
+      this.askStartedAt = 0
+      this.windows.hideApprovalOverlay()
+      this.lastReply = approved
+        ? { kind: 'status', title: 'Got it', text: value?.trim() || 'Continuing.' }
+        : { kind: 'status', title: 'Stopped', text: 'Okay, I will not continue that.' }
+      this.emitSnapshot()
+    }
+    return ok
+  }
+
+  private abandonActiveAsk(): void {
+    const approval = this.activeApproval
+    if (!approval) return
+    this.taskEngine.resolveApproval(approval.id, false)
+    this.pendingBrainAsk?.({ approved: false, abandoned: true })
+    this.pendingBrainAsk = null
+    this.activeApproval = null
+    this.askStartedAt = 0
+    this.windows.hideApprovalOverlay()
+    this.emitSnapshot()
+  }
+
+  private askBrainQuestion(question: string, reason: string, needsText: boolean, options: string[]): Promise<{ approved: boolean; value?: string; abandoned?: boolean }> {
+    return new Promise((resolve) => {
+      this.pendingBrainAsk = resolve
+      this.presentAsk({
+        id: `ask_${Date.now().toString(36)}`,
+        taskId: 'brain',
+        stepId: 'clarify',
+        question,
+        reason,
+        severity: 'info',
+        options: options.length > 0 ? options : needsText ? undefined : ['Yes', 'No'],
+        requiresTextInput: needsText,
+        inputPlaceholder: needsText ? 'Type your answer' : undefined,
+        allowVoiceReply: true,
+        createdAt: new Date().toISOString()
+      })
+    })
+  }
+
+  private publishReply(kind: CompanionReply['kind'], title: string, text: string): void {
+    this.lastReply = { kind, title, text: polishDisplayAnswer(text) }
+    this.emitSnapshot()
+  }
+
+  private clearPendingVoice(): void {
+    if (this.pendingVoiceTimer) {
+      clearTimeout(this.pendingVoiceTimer)
+      this.pendingVoiceTimer = null
+    }
+  }
+
+  private holdVoicePrompt(text: string): void {
+    this.pendingVoiceText = mergeVoicePieces(this.pendingVoiceText, applySpokenCorrection(text))
+    this.clearPendingVoice()
+    const wait = voiceHoldMs(this.pendingVoiceText)
+    this.setCompanion('listening', 'Listening…')
+    this.pendingVoiceTimer = setTimeout(() => {
+      const prompt = this.pendingVoiceText.trim()
+      this.pendingVoiceText = ''
+      this.pendingVoiceTimer = null
+      if (prompt) void this.submitIntent(prompt, 'voice')
+    }, wait)
+  }
+
   private async speakReply(text: string): Promise<void> {
-    const clean = text.trim().slice(0, 320)
+    const clean = clipSpoken(text, 420)
     if (!clean || this.sarvam.getConnectionState() !== 'connected') return
     try {
-      const tts = await this.sarvam.speak(clean, { language: 'en-IN' })
+      const tts = await this.sarvam.speak(clean, { language: detectReplyLanguage(clean) })
       if (tts.base64Wav) {
         this.windows.broadcast('doit:speakAudio', {
           audioBase64: tts.base64Wav,
@@ -321,20 +502,62 @@ export class DoitRuntime {
     }
   }
 
+  private recordChatAnswer(intent: string, source: 'voice' | 'hotkey', display: string): void {
+    const now = new Date().toISOString()
+    this.taskEngine.recordCompletedTask({
+      id: `ans_${Date.now().toString(36)}`,
+      intent,
+      mode: this.mode,
+      language: detectReplyLanguage(intent),
+      source,
+      status: 'COMPLETED',
+      priority: 'normal',
+      createdAt: now,
+      updatedAt: now,
+      steps: [],
+      spokenSummary: display,
+      evidence: [
+        {
+          kind: 'note',
+          label: 'DOIT answer',
+          value: display,
+          verified: true,
+          timestamp: now
+        }
+      ],
+      routeHistory: [],
+      metrics: { modelCalls: 1, screenshots: 0, durationMs: 0, interventions: 0 }
+    })
+  }
+
+  private async replyToUser(intent: string, source: 'voice' | 'hotkey', display: string, spoken: string): Promise<void> {
+    this.brain.remember('user', intent)
+    this.brain.remember('assistant', display)
+    this.recordChatAnswer(intent, source, display)
+    this.publishReply('answer', 'DOIT', display)
+    this.setCompanion('speaking', spoken.slice(0, 44))
+    void this.speakReply(spoken)
+  }
+
   private async drainTaskQueue(): Promise<void> {
     this.queueRunning = true
-    const DOIT_SYSTEM_PROMPT = [
-      'You are DOIT, a fast, friendly, knowledgeable voice-first Windows desktop companion built by Genome Labs and powered by Sarvam AI (Saaras v4, Sarvam 105B, Bulbul v3).',
-      'You can operate the user’s Windows desktop (open apps, click buttons on screen, play videos on the current page, search Gmail for recipients and compose emails, fill forms, scroll, type in English/Hindi/Hinglish) and answer general knowledge, coding, science, math, and everyday questions.',
-      'Reply warmly and concisely in 1-2 natural spoken sentences (plain text, no markdown, no bullet lists). Match the user’s language (English, Hindi, or Hinglish).'
-    ].join(' ')
 
     try {
       while (this.taskQueue.length > 0) {
         const next = this.taskQueue.shift()!
         const lower = next.text.toLowerCase().trim()
+        let desktopIntent = next.text
 
-        // 1. Fast greeting / small-talk check ("hi", "hi there", "hello doit", "hey bro", "can you hear me", "thanks", etc.)
+        if (looksLikeIndependentRequest(next.text)) {
+          this.brain.clear()
+        }
+
+        if (isBareGreeting(next.text)) {
+          const display = 'Hey. Ask me anything, or tell me what you want done.'
+          await this.replyToUser(next.text, next.source, display, display)
+          continue
+        }
+
         const isFastChat =
           /^(hi+|hello+|hey+|hii+|heyy+|yo+|namaste|namaskar|hola|sup|good\s+(morning|afternoon|evening)|what'?s\s+up|kaise\s+ho|kya\s+haal|how\s+are\s+you|who\s+are\s+you|what\s+can\s+you\s+do|can\s+you\s+hear\s+me|are\s+you\s+there|thank(s|\s+you)|ok(ay)?|cool|nice|great|awesome|bye|goodbye)\b/i.test(
             lower
@@ -344,100 +567,101 @@ export class DoitRuntime {
           )
 
         if (isFastChat) {
-          let reply = 'Hey! I am DOIT. Tell me what work I can get done for you!'
+          let display = 'Hey, I am DOIT. Ask me anything, or tell me what to get done on your computer.'
+          let spoken = display
           if (this.sarvam.getConnectionState() === 'connected') {
             try {
-              const ans = await this.sarvam.chat(
-                [
-                  { role: 'system', content: DOIT_SYSTEM_PROMPT },
-                  { role: 'user', content: next.text }
-                ],
-                { fast: true, maxTokens: 120, temperature: 0.45 }
-              )
-              if (ans.content.trim()) reply = ans.content.trim()
+              const ans = await this.brain.answer(this.sarvam, next.text)
+              display = ans.display
+              spoken = ans.spoken
             } catch {
               // keep friendly fallback
             }
           }
-          this.setCompanion('speaking', reply.slice(0, 44))
-          void this.speakReply(reply)
+          await this.replyToUser(next.text, next.source, display, spoken)
           continue
         }
 
+        const isRetryFollowUp =
+          Boolean(this.brain.lastDesktopIntent) && looksLikeFailedActionFollowUp(next.text)
+
         const isExplicitDesktopAction =
-          /\b(start\s*menu|open\s+|launch\s+|start\s+|play\s+|click\s+|press\s+|scroll\s+|fill\s+|type\s+|write\s+|draft\s+|mail\s+|email\s+|gmail|search\s+|google\s+|youtube|apply\s+(?:to|for)|jobs?|linkedin|resume|cv|recruiter|assignment|deadline|organize|sort|screenshot|observe\s+screen|capture\s+screen|screen\s+dekho|on\s+my\s+screen|analyze\s+screen|analyse\s+screen|first\s+video|second\s+video|show\s+me\s+where|point\s+to|circle\s+|highlight\s+|notepad|chrome|tab|window|folder|file)\b/.test(
+          isRetryFollowUp ||
+          /\b(start\s*menu|open\s+|launch\s+|start\s+|play\s+|click\s+|press\s+|scroll\s+|fill\s+|type\s+|write\s+|draft\s+|mail\s+|email\s+|gmail|search\s+|google\s+|youtube|apply\s+(?:to|for)|jobs?|linkedin|resume|cv|recruiter|assignment|deadline|organize|sort|screenshot|observe\s+screen|capture\s+screen|screen\s+dekho|on\s+my\s+screen|analyze\s+screen|analyse\s+screen|first\s+video|second\s+video|show\s+me\s+where|point\s+to|circle\s+|highlight\s+|notepad|chrome|tab|window|folder|file|kholo|khol\s+do|chalu\s+karo|downloads|documents|desktop|settings)\b/.test(
             lower
           )
 
-        // 2. Smart Brain Router (~165ms via Sarvam 105B): if NOT an explicit desktop action,
-        // decide intelligently whether this is conversation/Q&A vs a real desktop task — NEVER analyze screen on casual chat!
+        if (isRetryFollowUp) {
+          desktopIntent = this.brain.lastDesktopIntent
+        }
+
         if (!isExplicitDesktopAction && this.sarvam.getConnectionState() === 'connected') {
           this.setCompanion('processing', 'Thinking…')
           try {
-            const routed = await this.sarvam.chat(
-              [
-                {
-                  role: 'system',
-                  content:
-                    `${DOIT_SYSTEM_PROMPT} Decide whether the user wants a conversational/knowledge reply ("chat") or wants you to actually look at/control their Windows desktop ("desktop_action"). Return ONLY JSON: {"kind":"chat"|"desktop_action","reply":"concise natural spoken reply if chat, else empty string"}.`
-                },
-                { role: 'user', content: next.text }
-              ],
-              { fast: true, maxTokens: 320, temperature: 0.25 }
-            )
-            const match = routed.content.match(/\{[\s\S]*\}/)
-            const parsed = match ? (JSON.parse(match[0]) as { kind?: string; reply?: string }) : null
-            if (!parsed || parsed.kind !== 'desktop_action') {
-              const replyText = (parsed?.reply || routed.content || '').trim()
-              if (replyText) {
-                const isQuestion =
-                  lower.endsWith('?') ||
-                  /\b(what|why|how|who|when|where|explain|tell me|define|summarize|compare|capital|meaning|difference|calculate|convert|kya|kyun|kaise|kaun|batao)\b/.test(
-                    lower
-                  )
-                if (isQuestion) {
-                  const now = new Date().toISOString()
-                  this.taskEngine.recordCompletedTask({
-                    id: `ans_${Date.now().toString(36)}`,
-                    intent: next.text,
-                    mode: this.mode,
-                    language: 'en-IN',
-                    source: next.source,
-                    status: 'COMPLETED',
-                    priority: 'normal',
-                    createdAt: now,
-                    updatedAt: now,
-                    steps: [],
-                    spokenSummary: replyText,
-                    evidence: [
-                      {
-                        kind: 'note',
-                        label: routed.model,
-                        value: replyText,
-                        verified: true,
-                        timestamp: now
-                      }
-                    ],
-                    routeHistory: [],
-                    metrics: { modelCalls: 1, screenshots: 0, durationMs: 0, interventions: 0 }
-                  })
-                  this.emitSnapshot()
-                } else {
-                  this.setCompanion('speaking', replyText.slice(0, 44))
+            const decision = await this.brain.decide(this.sarvam, next.text)
+            if (decision.kind === 'ask_user') {
+              const question = decision.question || decision.reply || 'I need one detail before I continue.'
+              const reply = await this.askBrainQuestion(
+                question,
+                decision.reason,
+                decision.needsText,
+                decision.options
+              )
+              if (!reply.approved) {
+                if (!reply.abandoned) {
+                  await this.replyToUser(next.text, next.source, 'Okay, I will leave that for now.', 'Okay, I will leave that for now.')
                 }
-                void this.speakReply(replyText)
                 continue
               }
+              const clarified = (reply.value || '').trim()
+              if (clarified && !isAffirmativeReply(clarified)) {
+                this.taskQueue.unshift({
+                  text: `${next.text}. User clarified: ${clarified}`,
+                  source: next.source
+                })
+              }
+              continue
             }
+            if (decision.kind !== 'desktop_action') {
+              const ans = await this.brain.answer(this.sarvam, next.text)
+              if (looksLikeClarifyingQuestion(ans.display) || looksLikeClarifyingQuestion(ans.spoken)) {
+                const question = ans.display || ans.spoken
+                const reply = await this.askBrainQuestion(
+                  question,
+                  'I need this before I can continue.',
+                  true,
+                  []
+                )
+                if (!reply.approved) {
+                  if (!reply.abandoned) {
+                    await this.replyToUser(next.text, next.source, 'Okay, I will leave that for now.', 'Okay, I will leave that for now.')
+                  }
+                  continue
+                }
+                const clarified = (reply.value || '').trim()
+                if (clarified && !isAffirmativeReply(clarified)) {
+                  this.taskQueue.unshift({
+                    text: `${next.text}. User clarified: ${clarified}`,
+                    source: next.source
+                  })
+                }
+                continue
+              }
+              await this.replyToUser(next.text, next.source, ans.display, ans.spoken)
+              continue
+            }
+            if (decision.intent) desktopIntent = decision.intent
           } catch {
-            // Fall through cleanly
+            // Fall through to desktop planning if routing fails
           }
         }
 
+        this.brain.remember('user', next.text)
+        this.brain.lastDesktopIntent = desktopIntent
         this.setCompanion('processing', this.taskQueue.length > 0 ? `Running (${this.taskQueue.length} queued)…` : 'Working…')
         const task = await planResponsibility(
-          next.text,
-          'en-IN',
+          desktopIntent,
+          detectReplyLanguage(next.text),
           next.source,
           this.sarvam,
           this.policy,
@@ -446,19 +670,27 @@ export class DoitRuntime {
         this.memory.remember('workflow', next.text.slice(0, 48), `[${this.mode}] Planned ${task.steps.length} step(s)`)
         this.emitSnapshot()
         const finished = await this.taskEngine.runTask(task)
-        if (next.source === 'voice' && finished.status === 'COMPLETED') {
-          const quickSpoken =
-            finished.steps.length === 1 && finished.steps[0].tool === 'win_open_app'
-              ? `Opened ${String(finished.steps[0].args.appName || 'the app')}.`
-              : finished.spokenSummary || ''
-          if (quickSpoken) {
-            void this.speakReply(quickSpoken)
+        const summary =
+          finished.steps.length === 1 &&
+          (finished.steps[0].tool === 'win_open_app' || finished.steps[0].tool === 'win_open_path') &&
+          finished.status === 'COMPLETED'
+            ? `Opened ${prettyOpenLabel(String(finished.steps[0].args.appName || finished.steps[0].args.label || 'it'))}.`
+            : finished.spokenSummary || ''
+        if (summary) {
+          this.brain.remember('assistant', summary)
+          this.publishReply(
+            finished.status === 'FAILED' || finished.status === 'BLOCKED' ? 'error' : 'answer',
+            finished.status === 'COMPLETED' ? 'Done' : finished.status === 'CANCELLED' ? 'Stopped' : 'Update',
+            summary
+          )
+          if (next.source === 'voice' || finished.status !== 'COMPLETED') {
+            void this.speakReply(summary)
           }
         }
       }
     } finally {
       this.queueRunning = false
-      if (this.companionState !== 'error') {
+      if (this.companionState !== 'error' && this.companionState !== 'awaiting') {
         this.setCompanion(this.micActive ? 'listening' : 'idle', this.micActive ? 'Listening…' : 'Ready')
       }
     }
@@ -474,12 +706,15 @@ export class DoitRuntime {
     try {
       const buf = Buffer.from(base64Audio, 'base64')
       console.log(`[DOIT STT] received ${buf.length} bytes (${mimeType})`)
-      const res = await this.sarvam.transcribe(buf, mimeType)
+      const res = await this.sarvam.transcribe(buf, mimeType, 'unknown', undefined, {
+        mode: 'codemix',
+        keyterms: DOIT_STT_KEYTERMS
+      })
       console.log(`[DOIT STT] saaras:v4 (${res.languageCode}): "${res.transcript}"`)
       if (res.transcript) {
-        // Fire concurrently so mic can keep listening without blocking on full task execution
-        void this.submitIntent(res.transcript, 'voice')
-        return { transcript: res.transcript, live: true }
+        const spoken = applySpokenCorrection(res.transcript)
+        this.holdVoicePrompt(spoken)
+        return { transcript: spoken, live: true }
       }
       this.setCompanion(this.micActive ? 'listening' : 'idle', this.micActive ? 'Listening…' : 'Ready')
       return { transcript: '', live: true }
@@ -490,6 +725,66 @@ export class DoitRuntime {
       this.setCompanion('error', 'STT error')
       return { transcript: '', live: false }
     }
+  }
+
+  private emitSttEvent(payload: { type: 'partial' | 'final' | 'speech' | 'offline'; text?: string }): void {
+    this.windows.orbWin?.webContents.send('doit:sttEvent', payload)
+  }
+
+  async startRealtimeListen(): Promise<{ ok: boolean; live: boolean }> {
+    if (!this.micConsent && this.sarvam.getConnectionState() !== 'connected') {
+      return { ok: false, live: false }
+    }
+    try {
+      if (!this.realtimeStt) {
+        this.realtimeStt = new RealtimeSttSession(
+          () => this.sarvam.resolveApiKey(),
+          this.sarvam.config.baseUrl,
+          {
+            onSpeechStart: () => {
+              this.clearPendingVoice()
+              this.emitSttEvent({ type: 'speech' })
+            },
+            onPartial: (text) => {
+              this.clearPendingVoice()
+              this.emitSttEvent({ type: 'partial', text: applySpokenCorrection(text) || text })
+            },
+            onFinal: (text, language) => {
+              const spoken = applySpokenCorrection(text)
+              const now = Date.now()
+              if (spoken === this.lastFinalTranscript && now - this.lastFinalAt < 900) return
+              this.lastFinalTranscript = spoken
+              this.lastFinalAt = now
+              console.log(`[DOIT STT] realtime (${language || 'auto'}): "${spoken}"`)
+              if (spoken) this.emitSttEvent({ type: 'final', text: spoken })
+              if (spoken) this.holdVoicePrompt(spoken)
+            },
+            onError: (message, fatal) => {
+              console.error('[DOIT STT] realtime error:', message)
+              if (fatal) this.emitSttEvent({ type: 'offline' })
+            }
+          }
+        )
+      }
+      await this.realtimeStt.start()
+      console.log('[DOIT STT] realtime listener ready')
+      return { ok: true, live: true }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      console.error('[DOIT STT] realtime start failed:', msg)
+      const session = this.realtimeStt
+      this.realtimeStt = null
+      if (session) await session.stop()
+      return { ok: false, live: false }
+    }
+  }
+
+  async stopRealtimeListen(): Promise<void> {
+    this.clearPendingVoice()
+    this.pendingVoiceText = ''
+    const session = this.realtimeStt
+    this.realtimeStt = null
+    if (session) await session.stop()
   }
 
   registerIpc(): void {
@@ -512,17 +807,34 @@ export class DoitRuntime {
       await this.submitIntent(String(text || ''), 'voice')
       return this.getSnapshot()
     })
+    ipcMain.handle('doit:setOnboardingDemo', (_, active: boolean) => {
+      this.onboardingDemo = Boolean(active)
+      return true
+    })
     ipcMain.handle('doit:submitAudio', async (_, base64: string, mimeType: string) => {
       return this.processAudioBlob(String(base64 || ''), String(mimeType || 'audio/webm'))
     })
+    ipcMain.handle('doit:startRealtimeListen', async () => this.startRealtimeListen())
+    ipcMain.handle('doit:stopRealtimeListen', async () => {
+      await this.stopRealtimeListen()
+      return true
+    })
+    ipcMain.on('doit:sttChunk', (_, audio: string) => {
+      this.realtimeStt?.sendPcmBase64(String(audio || ''))
+    })
     ipcMain.handle('doit:replyApproval', (_, approvalId: string, approved: boolean, value?: string) => {
-      const ok = this.taskEngine.resolveApproval(String(approvalId), Boolean(approved), value)
-      if (ok) {
-        this.activeApproval = null
-        this.windows.hideApprovalOverlay()
-        this.emitSnapshot()
+      if (this.activeApproval && this.activeApproval.id === String(approvalId)) {
+        const text = String(value || '').trim()
+        if (approved && text && !shouldAnswerPendingAsk(text)) {
+          this.abandonActiveAsk()
+          this.brain.clear()
+          if (this.taskEngine.isVisualLoopActive()) this.taskEngine.stopTask()
+          void this.submitIntent(text, 'voice')
+          return true
+        }
+        return this.resolveActiveAsk(Boolean(approved), value)
       }
-      return ok
+      return this.taskEngine.resolveApproval(String(approvalId), Boolean(approved), value)
     })
     ipcMain.handle('doit:setSpeakingState', (_, speaking: boolean) => {
       this.onSpeakingChange?.(Boolean(speaking))
@@ -540,6 +852,14 @@ export class DoitRuntime {
       const win = this.windows.orbWin
       if (win && !win.isDestroyed()) {
         win.setIgnoreMouseEvents(Boolean(ignore), { forward: true })
+      }
+      return true
+    })
+    ipcMain.handle('doit:focusOrb', () => {
+      const win = this.windows.orbWin
+      if (win && !win.isDestroyed()) {
+        win.setIgnoreMouseEvents(false, { forward: true })
+        win.focus()
       }
       return true
     })

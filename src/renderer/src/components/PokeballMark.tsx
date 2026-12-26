@@ -19,7 +19,7 @@ export const PokeballMark: React.FC<PokeballMarkProps> = ({
       className={opening ? 'pokeball-wobble' : undefined}
       style={{
         filter: speaking
-          ? 'drop-shadow(0 0 10px rgba(56,189,248,0.85))'
+          ? 'drop-shadow(0 0 10px rgba(255,255,255,0.45))'
           : 'drop-shadow(0 6px 14px rgba(0,0,0,0.45))',
         transition: 'filter 180ms ease'
       }}
@@ -47,7 +47,7 @@ export const PokeballMark: React.FC<PokeballMarkProps> = ({
         cx="50"
         cy="50"
         r="10"
-        fill={speaking ? '#38bdf8' : '#f8fafc'}
+        fill={speaking ? '#e8e8e8' : '#f8fafc'}
         style={{ transition: 'fill 160ms ease' }}
       />
       <circle

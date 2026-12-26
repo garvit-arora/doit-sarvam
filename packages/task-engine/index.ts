@@ -4,12 +4,14 @@
 
 import { FreefallAdapter } from '../freefall-adapter'
 import { SarvamProvider } from '../sarvam-provider'
-import { hasVisionKey, runVisualComputerLoop } from '../vision-agent'
+import { humanizeApprovalQuestion } from '../brain'
+import { hasVisionKey, runVisualComputerLoop, type VisionAskReply, type VisionAskRequest } from '../vision-agent'
 import {
   captureScreenBase64Png,
   getForegroundWindow,
   openAllowedApp,
   openUrlInBrowser,
+  openWindowsPath,
   openWindowsStartMenu,
   releaseAllHeldInputs,
   resolveAllowedAppName,
@@ -29,6 +31,7 @@ import type {
 export interface TaskEngineCallbacks {
   onTaskUpdate: (task: TaskRecord) => void
   onApprovalNeeded: (approval: ApprovalRequest) => void
+  onAskUser?: (ask: VisionAskRequest) => Promise<VisionAskReply>
   onCursorHint: (hint: { x: number; y: number; label: string; active: boolean } | null) => void
   onAnnotation?: (annotation: Omit<ScreenAnnotation, 'id' | 'createdAt' | 'expiresAt'>) => void
   getPerAppNotes?: (processName: string, windowTitle: string) => string[]
@@ -114,6 +117,47 @@ export class TaskEngine {
       releaseAllHeldInputs().catch(() => {})
     }
     this.callbacks.onCursorHint(null)
+  }
+
+  isAwaitingUser(): boolean {
+    return this.approvalResolvers.size > 0
+  }
+
+  private async waitForUserAsk(
+    task: TaskRecord,
+    step: TaskStep,
+    ask: VisionAskRequest
+  ): Promise<VisionAskReply> {
+    if (this.callbacks.onAskUser) {
+      return this.callbacks.onAskUser(ask)
+    }
+    step.status = 'AWAITING_APPROVAL'
+    task.status = 'AWAITING_APPROVAL'
+    const approval: ApprovalRequest = {
+      id: `apr_${Date.now().toString(36)}_${step.id}_ask`,
+      taskId: task.id,
+      stepId: step.id,
+      question: ask.question,
+      reason: ask.reason,
+      severity: 'confirm',
+      options: ask.options || ['Yes, continue', 'No, stop'],
+      requiresTextInput: ask.needsText,
+      inputPlaceholder: 'Type your answer',
+      allowVoiceReply: true,
+      createdAt: new Date().toISOString()
+    }
+    task.pendingApproval = approval
+    task.updatedAt = new Date().toISOString()
+    this.callbacks.onTaskUpdate({ ...task })
+    this.callbacks.onApprovalNeeded(approval)
+    const reply = await new Promise<{ approved: boolean; value?: string }>((resolve) => {
+      this.approvalResolvers.set(task.id, resolve)
+    })
+    task.pendingApproval = undefined
+    task.status = this.cancelledTasks.has(task.id) ? 'CANCELLED' : 'RUNNING'
+    step.status = task.status === 'CANCELLED' ? 'CANCELLED' : 'RUNNING'
+    this.callbacks.onTaskUpdate({ ...task })
+    return reply
   }
 
   resolveApproval(approvalId: string, approved: boolean, value?: string): boolean {
@@ -226,14 +270,15 @@ export class TaskEngine {
         if (step.requiresApproval) {
           step.status = 'AWAITING_APPROVAL'
           task.status = 'AWAITING_APPROVAL'
+          const human = humanizeApprovalQuestion(step.title, step.approvalReason)
           const approval: ApprovalRequest = {
             id: `apr_${Date.now().toString(36)}_${step.id}`,
             taskId: task.id,
             stepId: step.id,
-            question: `Allow: ${step.title}?`,
-            reason: step.approvalReason || 'Confirmation required before proceeding.',
-            severity: 'confirm',
-            options: ['Approve & continue', 'Skip step'],
+            question: human.question,
+            reason: human.reason,
+            severity: /delete|remove|pay|buy/i.test(`${step.title} ${step.approvalReason || ''}`) ? 'danger' : 'confirm',
+            options: ['Yes, continue', 'No, stop'],
             allowVoiceReply: true,
             createdAt: new Date().toISOString()
           }
@@ -283,9 +328,12 @@ export class TaskEngine {
           this.callbacks.onTaskUpdate({ ...task })
           const allVerified = task.evidence.length > 0 && task.evidence.every((e) => e.verified)
           task.status = allVerified ? 'COMPLETED' : 'BLOCKED'
+          const lastEvidence = task.evidence[task.evidence.length - 1]?.value
           task.spokenSummary = allVerified
-            ? `Done. ${task.steps[task.steps.length - 1]?.title || 'Task'} verified.`
-            : 'Execution finished, but verification evidence requires confirmation.'
+            ? lastEvidence && lastEvidence.length > 8 && !/^Verified /i.test(lastEvidence)
+              ? lastEvidence
+              : `Done. ${task.steps[task.steps.length - 1]?.title || 'That'} is finished.`
+            : 'I finished the steps, but I still need you to confirm the result.'
         }
       }
     } catch (err) {
@@ -417,6 +465,10 @@ export class TaskEngine {
         const res = await openAllowedApp(String(step.args.appName || ''))
         ok = res.ok
         summary = res.summary
+      } else if (step.tool === 'win_open_path') {
+        const res = await openWindowsPath(String(step.args.path || ''), String(step.args.label || step.args.path || 'path'))
+        ok = res.ok
+        summary = res.summary
       } else if (step.tool === 'win_open_url') {
         const res = await openUrlInBrowser(String(step.args.url || ''))
         ok = res.ok
@@ -492,6 +544,7 @@ export class TaskEngine {
               this.callbacks.onTaskUpdate({ ...task })
             },
             onAnnotate: this.callbacks.onAnnotation,
+            onAskUser: (ask) => this.waitForUserAsk(task, step, ask),
             getPerAppNotes: this.callbacks.getPerAppNotes,
             consumeRedirect: () => {
               const r = this.pendingRedirect
@@ -592,6 +645,7 @@ export class TaskEngine {
               this.callbacks.onTaskUpdate({ ...task })
             },
             onAnnotate: this.callbacks.onAnnotation,
+            onAskUser: (ask) => this.waitForUserAsk(task, step, ask),
             getPerAppNotes: this.callbacks.getPerAppNotes,
             consumeRedirect: () => {
               const r = this.pendingRedirect

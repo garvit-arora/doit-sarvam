@@ -37,6 +37,39 @@ export function downsampleFloat32To16k(input: Float32Array, inputSampleRate: num
   return out
 }
 
+/** Peak-normalize quiet laptop-mic speech so Saaras hears consonants clearly. */
+export function normalizePcm16Chunks(chunks: Int16Array[], targetPeak = 0.89): Int16Array[] {
+  let peak = 1
+  for (const chunk of chunks) {
+    for (let i = 0; i < chunk.length; i++) {
+      const a = Math.abs(chunk[i])
+      if (a > peak) peak = a
+    }
+  }
+  if (peak < 700) return chunks
+  const gain = Math.min(7.5, (targetPeak * 32767) / peak)
+  if (gain <= 1.06) return chunks
+  return chunks.map((chunk) => {
+    const out = new Int16Array(chunk.length)
+    for (let i = 0; i < chunk.length; i++) {
+      const v = Math.round(chunk[i] * gain)
+      out[i] = Math.max(-32768, Math.min(32767, v))
+    }
+    return out
+  })
+}
+
+export function pcm16Peak(chunks: Int16Array[]): number {
+  let peak = 0
+  for (const chunk of chunks) {
+    for (let i = 0; i < chunk.length; i++) {
+      const a = Math.abs(chunk[i]) / 32768
+      if (a > peak) peak = a
+    }
+  }
+  return peak
+}
+
 export function encodePcm16ToWavBytes(chunks: Int16Array[], sampleRate = 16000): Uint8Array {
   let totalSamples = 0
   for (const c of chunks) totalSamples += c.length
@@ -72,6 +105,40 @@ export function encodePcm16ToWavBytes(chunks: Int16Array[], sampleRate = 16000):
     }
   }
   return new Uint8Array(buffer)
+}
+
+export function concatPcm16(chunks: Int16Array[]): Int16Array {
+  let total = 0
+  for (const chunk of chunks) total += chunk.length
+  const out = new Int16Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    out.set(chunk, offset)
+    offset += chunk.length
+  }
+  return out
+}
+
+export function pcm16ToBase64(pcm: Int16Array): string {
+  const bytes = new Uint8Array(pcm.length * 2)
+  const view = new DataView(bytes.buffer)
+  for (let i = 0; i < pcm.length; i++) view.setInt16(i * 2, pcm[i], true)
+  return uint8ToBase64(bytes)
+}
+
+export function takePcm16Frames(
+  pending: Int16Array,
+  incoming: Int16Array,
+  frameSamples = 1600
+): { frames: Int16Array[]; rest: Int16Array } {
+  const merged = concatPcm16(pending.length ? [pending, incoming] : [incoming])
+  const frames: Int16Array[] = []
+  let offset = 0
+  while (offset + frameSamples <= merged.length) {
+    frames.push(merged.slice(offset, offset + frameSamples))
+    offset += frameSamples
+  }
+  return { frames, rest: merged.slice(offset) }
 }
 
 export function uint8ToBase64(bytes: Uint8Array): string {

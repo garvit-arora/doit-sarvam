@@ -61,10 +61,23 @@ export interface VisionBrainResponse extends Partial<AtomicVisionAction> {
   actions?: AtomicVisionAction[]
 }
 
+export interface VisionAskRequest {
+  question: string
+  reason: string
+  needsText: boolean
+  options?: string[]
+}
+
+export interface VisionAskReply {
+  approved: boolean
+  value?: string
+}
+
 export interface VisionLoopCallbacks {
   onCursorHint: (hint: { x: number; y: number; label: string; active: boolean } | null) => void
   onStepLog?: (summary: string) => void
   onAnnotate?: (ann: Omit<ScreenAnnotation, 'id' | 'createdAt' | 'expiresAt'>) => void
+  onAskUser?: (ask: VisionAskRequest) => Promise<VisionAskReply>
   getPerAppNotes?: (processName: string, windowTitle: string) => string[]
   consumeRedirect?: () => string | null
   annotationColor?: string
@@ -369,6 +382,7 @@ export function getActiveVisionProviderLabel(
 
 const SYSTEM_PROMPT = [
   'You are DOIT, an intelligent, fast, human-like Windows 11 autonomous desktop agent with strategic planning and working memory.',
+  'You can open any installed Windows app by name with action="open_app", then click, type, and navigate inside it.',
   'Given the user goal, your current Plan, your Working Memory (facts you extracted earlier), recent Actions, and a screenshot of the CURRENT screen,',
   'think carefully and return ONLY one valid JSON object:',
   '{',
@@ -406,8 +420,9 @@ const SYSTEM_PROMPT = [
   '   - When asked to "show me where...", "point to...", "circle...", "highlight...", or when in Guide-only mode, emit action="annotate" with kind="circle"|"arrow"|"rect"|"label", exact (x, y) [and toX/toY for arrow], and a crisp label, then action="done" explaining what you highlighted — do NOT click when only asked to show/guide!',
   '8. SAFETY BOUNDARIES:',
   '   - NEVER click final Send, Submit Application, Pay, Buy, or Delete without emitting action="ask" first so the user can approve.',
+  '   - When you need the user, action="ask" MUST include a clear question in "answer" (what you need and why). Do not continue until they reply.',
   '   - NEVER put "{ENTER}" or "{TAB}" inside "text" — always emit a separate action="hotkey" step.',
-  '   - When the goal is complete, return action="done" with a concise summary in "answer".'
+  '   - When the goal is complete, return action="done" with a concise, human summary in "answer".'
 ].join('\n')
 
 class VisionProviderError extends Error {
@@ -1090,6 +1105,7 @@ export async function runVisualComputerLoop(
         continue
       }
 
+      let askedThisTurn = false
       for (const step of batch) {
         if (callbacks.isCancelled()) {
           return { ok: false, summary: 'Cancelled by user.', screenshots }
@@ -1104,7 +1120,25 @@ export async function runVisualComputerLoop(
 
         if (step.action === 'ask') {
           callbacks.onCursorHint(null)
-          return { ok: true, summary: step.answer || step.label, screenshots }
+          const question = (step.answer || step.label || 'I need your input before I continue.').trim()
+          callbacks.onStepLog?.(question.slice(0, 42))
+          if (!callbacks.onAskUser) {
+            return { ok: false, summary: question, screenshots }
+          }
+          const reply = await callbacks.onAskUser({
+            question,
+            reason: step.label && step.label !== question ? step.label : 'DOIT needs a decision before continuing.',
+            needsText: true,
+            options: ['Yes, continue', 'No, stop']
+          })
+          if (callbacks.isCancelled() || !reply.approved) {
+            return { ok: false, summary: 'Stopped at your request.', screenshots }
+          }
+          const answer = (reply.value || 'yes, continue').trim()
+          history.push(`(User answered: "${answer.slice(0, 180)}")`)
+          activeGoal = `${activeGoal}\n[USER ANSWERED]: ${answer}`
+          askedThisTurn = true
+          break
         }
 
         actionCount += 1
@@ -1227,6 +1261,7 @@ export async function runVisualComputerLoop(
         await new Promise((r) => setTimeout(r, 90))
       }
 
+      if (askedThisTurn) continue
       await new Promise((r) => setTimeout(r, 120))
     }
 

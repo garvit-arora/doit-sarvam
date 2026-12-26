@@ -72,10 +72,75 @@ export const APP_ALLOWLIST: Record<string, string> = {
   snipping: 'ms-screenclip:'
 }
 
+const NON_APP_TARGETS =
+  /^(it|that|this|them|those|the|a|an|new tab|tab|file|folder|window|menu|start menu|youtube|gmail|google|github|linkedin|maps|drive|mail|email|browser|page|screen|listening|recording|working)$/i
+
+const UI_TARGET_PATTERN =
+  /\b(video|result|link|item|email|mail|message|button|tab|form|page|screen|post|reel|song|track)\b/i
+
 /**
- * Find an explicitly requested Windows allowlisted app next to a launch verb
+ * Pull the app/place name out of a launch request, including apps that are not
+ * in the common alias list: "open Cursor", "launch Zoom please", "steam kholo".
+ */
+export function extractRequestedAppName(text: string): string | null {
+  const cleaned = text.trim().replace(/[?!.]+$/g, '').trim()
+  const en = cleaned.match(
+    /\b(?:open|launch|start|run|switch\s+to|bring\s+up|focus)\s+(?:up\s+)?(?:my\s+|the\s+)?(.+)$/i
+  )
+  const hi = cleaned.match(/^(?:hey[,\s]+|please\s+)?(.+?)\s+(?:kholo|khol\s+do|chalu\s+karo|on\s+karo)$/i)
+  let name = String(en?.[1] || hi?.[1] || '')
+    .replace(/\b(?:please|for me|now|quickly|fast)\b/gi, ' ')
+    .split(/\b(?:and|then)\b/i)[0]
+    .replace(/^(?:the|my)\s+/i, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!name || name.length < 2 || name.length > 60) return null
+  if (NON_APP_TARGETS.test(name) || UI_TARGET_PATTERN.test(name)) return null
+  if (/^https?:\/\//i.test(name) || /[\\/]/.test(name)) return null
+  if (name.split(/\s+/).length > 6) return null
+  return name.toLowerCase()
+}
+
+const KNOWN_FOLDER_KEYS: Record<string, string> = {
+  downloads: 'Downloads',
+  download: 'Downloads',
+  documents: 'Documents',
+  document: 'Documents',
+  desktop: 'Desktop',
+  pictures: 'Pictures',
+  photos: 'Pictures',
+  music: 'Music',
+  videos: 'Videos',
+  video: 'Videos'
+}
+
+/** Resolve "open Downloads", a typed path, or a few shell folders. */
+export function resolveWindowsPathRequest(text: string): string | null {
+  const cleaned = text.trim().replace(/[?!.]+$/g, '').trim()
+  const pathMatch = cleaned.match(/([a-zA-Z]:\\[^\n"]+|\\\\[^\n"]+)/)
+  if (pathMatch) return pathMatch[1].trim()
+
+  const folderMatch = cleaned.match(
+    /\b(?:open|launch|show|go\s+to)\s+(?:up\s+)?(?:my\s+|the\s+)?(downloads?|documents?|desktop|pictures|photos|music|videos?)(?:\s+folder)?\b/i
+  )
+  if (folderMatch) {
+    const key = folderMatch[1].toLowerCase()
+    const folder = KNOWN_FOLDER_KEYS[key]
+    const home = process.env.USERPROFILE || process.env.HOME || ''
+    if (folder && home) return `${home}\\${folder}`
+  }
+
+  if (/\b(?:open|show)\s+(?:the\s+)?recycle\s+bin\b/i.test(cleaned)) {
+    return 'shell:RecycleBinFolder'
+  }
+  return null
+}
+
+/**
+ * Find an explicitly requested Windows app next to a launch verb
  * (e.g. "open my Chrome", "launch vs code", "mera chrome khol do") without false-matching
  * generic nouns like "calendar" or "code" in unrelated sentences.
+ * Falls back to any named installed app so DOIT is not limited to the alias list.
  */
 export function resolveAllowedAppName(text: string): string | null {
   const lower = text.toLowerCase().replace(/[?!.,]+$/g, '').trim()
@@ -92,7 +157,7 @@ export function resolveAllowedAppName(text: string): string | null {
       return key
     }
   }
-  return null
+  return extractRequestedAppName(text)
 }
 
 let mouseButtonHeld = false
@@ -130,6 +195,22 @@ public class DoitNative {
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
   [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
   [DllImport("dwmapi.dll")] public static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref DOIT_MARGINS margins);
+  public static IntPtr FindWindowByTitleContains(string needle) {
+    IntPtr found = IntPtr.Zero;
+    if (string.IsNullOrEmpty(needle)) return found;
+    string want = needle.ToLowerInvariant();
+    EnumWindows(delegate(IntPtr hWnd, IntPtr lParam) {
+      StringBuilder sb = new StringBuilder(256);
+      GetWindowText(hWnd, sb, 256);
+      string title = sb.ToString();
+      if (!string.IsNullOrEmpty(title) && title.ToLowerInvariant().Contains(want)) {
+        found = hWnd;
+        return false;
+      }
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
 }
 "@
 $ws = New-Object -ComObject WScript.Shell
@@ -181,17 +262,41 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         $focusByProc = {
           param($pName)
           if (-not $pName -or $pName -match '^ms-') { return $false }
-          $procs = @(Get-Process -Name $pName -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero })
-          if ($procs.Count -gt 0) {
-            $h = $procs[0].MainWindowHandle
-            if ([DoitNative]::IsIconic($h)) { [DoitNative]::ShowWindow($h, 9) | Out-Null }
-            else { [DoitNative]::ShowWindow($h, 5) | Out-Null }
-            [DoitNative]::BringWindowToTop($h) | Out-Null
-            [DoitNative]::SetForegroundWindow($h) | Out-Null
-            $ws.AppActivate($procs[0].Id) | Out-Null
-            return $true
+          $procs = @(Get-Process -Name $pName -ErrorAction SilentlyContinue)
+          if ($procs.Count -eq 0) { return $false }
+          $hwnd = [IntPtr]::Zero
+          foreach ($p in $procs) {
+            if ($p.MainWindowHandle -ne [IntPtr]::Zero) { $hwnd = $p.MainWindowHandle; break }
           }
-          return $false
+          if ($hwnd -eq [IntPtr]::Zero) {
+            $script:doitTargetPids = @($procs | ForEach-Object { $_.Id })
+            $script:doitFoundHwnd = [IntPtr]::Zero
+            $cb = [DoitNative+EnumWindowsProc]{
+              param($hWnd, $lp)
+              $pidOut = 0
+              [DoitNative]::GetWindowThreadProcessId($hWnd, [ref]$pidOut) | Out-Null
+              if ($script:doitTargetPids -contains [int]$pidOut) {
+                if ([DoitNative]::IsWindowVisible($hWnd) -or [DoitNative]::IsIconic($hWnd)) {
+                  $sb = New-Object System.Text.StringBuilder 256
+                  [DoitNative]::GetWindowText($hWnd, $sb, 256) | Out-Null
+                  if ($sb.Length -gt 0 -or [DoitNative]::IsIconic($hWnd)) {
+                    $script:doitFoundHwnd = $hWnd
+                    return $false
+                  }
+                }
+              }
+              return $true
+            }
+            try { [DoitNative]::EnumWindows($cb, [IntPtr]::Zero) | Out-Null } catch {}
+            $hwnd = $script:doitFoundHwnd
+          }
+          if ($hwnd -eq [IntPtr]::Zero) { return $false }
+          if ([DoitNative]::IsIconic($hwnd)) { [DoitNative]::ShowWindow($hwnd, 9) | Out-Null }
+          else { [DoitNative]::ShowWindow($hwnd, 5) | Out-Null }
+          [DoitNative]::BringWindowToTop($hwnd) | Out-Null
+          [DoitNative]::SetForegroundWindow($hwnd) | Out-Null
+          $ws.AppActivate($pName) | Out-Null
+          return $true
         }
 
         # If Chrome/Edge/Spotify/Discord/VS Code is already running (even minimized), restore & bring to front immediately!
@@ -232,13 +337,172 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
             foreach ($c in $candidates) { if ($c -and (Test-Path $c)) { $resolved = $c; break } }
           }
           Start-Process $resolved
-          # Wait briefly (up to 900ms) for the window to appear and force it into the foreground
-          for ($w = 0; $w -lt 9; $w++) {
-            Start-Sleep -Milliseconds 100
-            if (& $focusByProc $procGuess) { break }
+          # Wait up to ~2.4s for Chrome/Edge restore dialogs and first paint, then force foreground
+          for ($w = 0; $w -lt 16; $w++) {
+            Start-Sleep -Milliseconds 150
+            if (& $focusByProc $procGuess) { $alreadyFocused = $true; break }
           }
         }
-        $out.summary = "Opened $($req.label)."
+        if ($alreadyFocused) {
+          $out.summary = "Opened $($req.label)."
+        } else {
+          $out.ok = $false
+          $out.summary = "Could not bring $($req.label) to the front."
+        }
+      }
+      'open_path' {
+        $p = [string]$req.path
+        if (-not $p) {
+          $out.ok = $false
+          $out.summary = 'No path given.'
+        } elseif ($p -like 'shell:*') {
+          Start-Process explorer.exe $p
+          $out.summary = "Opened $($req.label)."
+        } elseif (-not (Test-Path -LiteralPath $p)) {
+          $out.ok = $false
+          $out.summary = "Could not find $p."
+        } else {
+          Start-Process -FilePath $p
+          $out.summary = "Opened $($req.label)."
+        }
+      }
+      'open_any_app' {
+        $query = [string]$req.query
+        $label = [string]$req.label
+        if (-not $label) { $label = $query }
+        $qNorm = (($query.ToLower() -replace '[^a-z0-9]+', ' ').Trim())
+
+        $focused = $false
+        $hwnd = [DoitNative]::FindWindowByTitleContains($query)
+        if ($hwnd -ne [IntPtr]::Zero) {
+          if ([DoitNative]::IsIconic($hwnd)) { [void][DoitNative]::ShowWindow($hwnd, 9) }
+          else { [void][DoitNative]::ShowWindow($hwnd, 5) }
+          [void][DoitNative]::BringWindowToTop($hwnd)
+          [void][DoitNative]::SetForegroundWindow($hwnd)
+          $focused = [DoitNative]::IsWindowVisible($hwnd)
+        }
+
+        if ($focused) {
+          $out.summary = "Opened $label."
+        } else {
+          if (-not $script:doitStartApps) {
+            try { $script:doitStartApps = @(Get-StartApps) } catch { $script:doitStartApps = @() }
+          }
+          if (-not $script:doitStartLinks) {
+            $roots = @(
+              (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'),
+              (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs')
+            )
+            $script:doitStartLinks = @()
+            foreach ($root in $roots) {
+              if ($root -and (Test-Path $root)) {
+                $script:doitStartLinks += @(Get-ChildItem -Path $root -Recurse -Filter *.lnk -ErrorAction SilentlyContinue)
+              }
+            }
+          }
+
+          $bestScore = 0
+          $bestKind = ''
+          $bestTarget = ''
+          $bestName = ''
+          foreach ($app in $script:doitStartApps) {
+            $cNorm = (([string]$app.Name).ToLower() -replace '[^a-z0-9]+', ' ').Trim()
+            $score = 0
+            if ($cNorm -and $qNorm) {
+              if ($cNorm -eq $qNorm) { $score = 100 }
+              elseif ($cNorm.StartsWith($qNorm)) { $score = 92 }
+              elseif ($cNorm.Contains($qNorm)) { $score = 74 }
+            }
+            if ($score -gt $bestScore) {
+              $bestScore = $score
+              $bestKind = 'startapp'
+              $bestTarget = [string]$app.AppID
+              $bestName = [string]$app.Name
+            }
+          }
+          foreach ($lnk in $script:doitStartLinks) {
+            $lnkName = [IO.Path]::GetFileNameWithoutExtension($lnk.Name)
+            $cNorm = (($lnkName.ToLower() -replace '[^a-z0-9]+', ' ').Trim())
+            $score = 0
+            if ($cNorm -and $qNorm) {
+              if ($cNorm -eq $qNorm) { $score = 100 }
+              elseif ($cNorm.StartsWith($qNorm)) { $score = 92 }
+              elseif ($cNorm.Contains($qNorm)) { $score = 74 }
+            }
+            if ($score -gt $bestScore) {
+              $bestScore = $score
+              $bestKind = 'lnk'
+              $bestTarget = [string]$lnk.FullName
+              $bestName = $lnkName
+            }
+          }
+          try {
+            $cmd = Get-Command $query -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($cmd -and $cmd.Source -and 80 -gt $bestScore) {
+              $bestScore = 80
+              $bestKind = 'exe'
+              $bestTarget = [string]$cmd.Source
+              $bestName = $query
+            }
+          } catch {}
+          if ($bestScore -lt 74) {
+            try {
+              $charmap = Join-Path $env:SystemRoot 'System32\charmap.exe'
+              if ($qNorm -eq 'character map' -and (Test-Path $charmap)) {
+                $bestScore = 100
+                $bestKind = 'exe'
+                $bestTarget = $charmap
+                $bestName = 'Character Map'
+              }
+            } catch {}
+          }
+
+          $launched = $false
+          if ($bestScore -ge 74 -and $bestTarget) {
+            try {
+              if ($bestKind -eq 'startapp') {
+                Start-Process "shell:AppsFolder\$bestTarget" -WindowStyle Normal
+              } else {
+                Start-Process -FilePath $bestTarget -WindowStyle Normal
+              }
+              $launched = $true
+            } catch {
+              $launched = $false
+            }
+          }
+
+          if (-not $launched) {
+            # Last resort: Windows Search can open any installed app, setting, or file the user names.
+            [System.Windows.Forms.SendKeys]::SendWait('^{ESC}')
+            Start-Sleep -Milliseconds 280
+            $escaped = ($query -replace '([+\^%~(){}\[\]])', '{$1}')
+            [System.Windows.Forms.SendKeys]::SendWait($escaped)
+            Start-Sleep -Milliseconds 550
+            [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+            $launched = $true
+            $bestName = $query
+          }
+
+          $focused = $false
+          for ($w = 0; $w -lt 20; $w++) {
+            Start-Sleep -Milliseconds 150
+            $hwnd = [DoitNative]::FindWindowByTitleContains($bestName)
+            if ($hwnd -eq [IntPtr]::Zero) { $hwnd = [DoitNative]::FindWindowByTitleContains($query) }
+            if ($hwnd -ne [IntPtr]::Zero) {
+              if ([DoitNative]::IsIconic($hwnd)) { [void][DoitNative]::ShowWindow($hwnd, 9) }
+              else { [void][DoitNative]::ShowWindow($hwnd, 5) }
+              [void][DoitNative]::BringWindowToTop($hwnd)
+              [void][DoitNative]::SetForegroundWindow($hwnd)
+              if ([DoitNative]::IsWindowVisible($hwnd)) { $focused = $true; break }
+            }
+          }
+          if ($focused) {
+            $out.summary = "Opened $label."
+          } else {
+            $out.ok = $false
+            $out.summary = "Could not open $label."
+          }
+        }
       }
       'open_url' {
         Start-Process ([string]$req.url)
@@ -266,16 +530,15 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         $newStyle = ($style -band (-bnot 0x00CF0000)) -bor ([int]-2147483648)
         if ($newStyle -ne $style) {
           [DoitNative]::SetWindowLong($hwnd, $GWL_STYLE, $newStyle) | Out-Null
-          # Clear DWM border (34 = DWMWA_BORDER_COLOR, -2 = DWMWA_COLOR_NONE) & caption color (35)
-          $none = -2
-          [DoitNative]::DwmSetWindowAttribute($hwnd, 34, [ref]$none, 4) | Out-Null
-          [DoitNative]::DwmSetWindowAttribute($hwnd, 35, [ref]$none, 4) | Out-Null
-          # Disable rounded frame corners (33 = DWMWA_WINDOW_CORNER_PREFERENCE, 1 = DWMWCP_DONOTROUND)
-          $noRound = 1
-          [DoitNative]::DwmSetWindowAttribute($hwnd, 33, [ref]$noRound, 4) | Out-Null
-          # Force DWM frame recalculation (SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED | SWP_NOACTIVATE)
-          [DoitNative]::SetWindowPos($hwnd, [IntPtr]::Zero, 0, 0, 0, 0, 0x0037) | Out-Null
         }
+        # Always clear DWM caption/border. Style can already be WS_POPUP while
+        # Windows still paints the inactive min/max/close strip on a light desktop.
+        $none = -2
+        [DoitNative]::DwmSetWindowAttribute($hwnd, 34, [ref]$none, 4) | Out-Null
+        [DoitNative]::DwmSetWindowAttribute($hwnd, 35, [ref]$none, 4) | Out-Null
+        $noRound = 1
+        [DoitNative]::DwmSetWindowAttribute($hwnd, 33, [ref]$noRound, 4) | Out-Null
+        [DoitNative]::SetWindowPos($hwnd, [IntPtr]::Zero, 0, 0, 0, 0, 0x0037) | Out-Null
       }
       'cursor_pos' {
         $p = New-Object DOIT_POINT
@@ -750,23 +1013,45 @@ export async function openWindowsStartMenu(): Promise<WinActionResult> {
   }
 }
 
-export async function openAllowedApp(appName: string): Promise<WinActionResult> {
-  const key = appName.trim().toLowerCase()
-  const target = APP_ALLOWLIST[key]
-  if (!target) {
+export async function openWindowsPath(targetPath: string, label = targetPath): Promise<WinActionResult> {
+  try {
+    const res = await worker.call('open_path', { path: targetPath, label }, 6000)
+    return {
+      ok: Boolean(res.ok),
+      action: 'open_path',
+      summary: String(res.summary || `Opened ${label}.`),
+      error: res.ok ? undefined : String(res.summary || 'Path open failed')
+    }
+  } catch (err) {
     return {
       ok: false,
-      action: 'open_app',
-      summary: `App "${appName}" is not in the allowlist.`,
-      error: 'APP_NOT_ALLOWLISTED'
+      action: 'open_path',
+      summary: `Could not open ${label}.`,
+      error: err instanceof Error ? err.message : String(err)
     }
   }
+}
+
+export async function openAllowedApp(appName: string): Promise<WinActionResult> {
+  const key = appName.trim().toLowerCase()
+  const alias = APP_ALLOWLIST[key]
   try {
-    const res = await worker.call('open_app', { target, label: appName }, 5000)
+    if (alias) {
+      const aliased = await worker.call('open_app', { target: alias, label: appName }, 8000)
+      if (aliased.ok) {
+        return {
+          ok: true,
+          action: 'open_app',
+          summary: String(aliased.summary || `Opened ${appName}.`)
+        }
+      }
+    }
+    const res = await worker.call('open_any_app', { query: appName, label: appName }, 15000)
     return {
       ok: Boolean(res.ok),
       action: 'open_app',
-      summary: String(res.summary || `Opened ${appName}.`)
+      summary: String(res.summary || (res.ok ? `Opened ${appName}.` : `Could not open ${appName}.`)),
+      error: res.ok ? undefined : String(res.error || res.summary || `Could not open ${appName}.`)
     }
   } catch (err) {
     return {

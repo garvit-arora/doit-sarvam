@@ -4,6 +4,10 @@ import { PolicyEngine } from '../packages/policy-engine/index.ts'
 import { selectExecutionRoute } from '../packages/tool-router/index.ts'
 import { FreefallAdapter, VERIFIED_FREEFALL_MCP_TOOLS } from '../packages/freefall-adapter/index.ts'
 import { SarvamProvider } from '../packages/sarvam-provider/index.ts'
+import {
+  buildRealtimeSttUrl,
+  parseRealtimeSttMessage
+} from '../packages/sarvam-provider/realtimeStt.ts'
 import { planResponsibility } from '../packages/openclaw-adapter/index.ts'
 import { TaskEngine } from '../packages/task-engine/index.ts'
 import { WorkflowMemoryStore } from '../packages/workflow-memory/index.ts'
@@ -14,7 +18,10 @@ import {
   mapScreenshotPixelToDisplay
 } from '../packages/freefall-adapter/coordinates.ts'
 import {
+  extractRequestedAppName,
   normalizeHotkey,
+  resolveAllowedAppName,
+  resolveWindowsPathRequest,
   shutdownWinWorker,
   splitTextAndControlKeys
 } from '../packages/freefall-adapter/winDesktop.ts'
@@ -28,8 +35,30 @@ import {
   resetVisionFailoverState
 } from '../packages/vision-agent/index.ts'
 import { matchInstantCommand, resetLastInstantCommand } from '../packages/command-grammar/index.ts'
+import {
+  clipSpoken,
+  ConversationBrain,
+  detectReplyLanguage,
+  humanizeApprovalQuestion,
+  isAffirmativeReply,
+  isBareGreeting,
+  isNegativeReply,
+  looksLikeClarifyingQuestion,
+  looksLikeFailedActionFollowUp,
+  looksLikeIndependentRequest,
+  parseBrainDecision,
+  polishDisplayAnswer,
+  shouldAnswerPendingAsk
+} from '../packages/brain/index.ts'
 import { AdaptiveVad } from '../src/renderer/src/lib/voiceVad.ts'
-import { downsampleFloat32To16k, encodePcm16ToWavBytes } from '../src/renderer/src/lib/wavEncoder.ts'
+import { applySpokenCorrection, looksUnfinishedUtterance, mergeVoicePieces, voiceHoldMs } from '../packages/shared/voiceTurn.ts'
+import {
+  downsampleFloat32To16k,
+  encodePcm16ToWavBytes,
+  normalizePcm16Chunks,
+  pcm16Peak,
+  takePcm16Frames
+} from '../src/renderer/src/lib/wavEncoder.ts'
 
 describe('DOIT Autonomous Personal Execution OS', () => {
   after(() => shutdownWinWorker())
@@ -261,6 +290,82 @@ describe('DOIT Autonomous Personal Execution OS', () => {
     }
     assert.equal(ended, true)
     assert.equal(vad.isSpeaking(), false)
+  })
+
+  it('keeps listening through a mid-sentence pause and normalizes quiet speech for STT', () => {
+    const vad = new AdaptiveVad()
+    for (let t = 0; t <= 1800; t += 50) {
+      vad.processFrame(0.16, 0.78, t)
+    }
+    assert.equal(vad.isSpeaking(), true)
+    let endedEarly = false
+    for (let t = 1850; t <= 2700; t += 50) {
+      const out = vad.processFrame(0.008, 0.2, t)
+      if (out.endedNow) endedEarly = true
+    }
+    assert.equal(endedEarly, false)
+    assert.equal(vad.isSpeaking(), true)
+
+    const thinking = new AdaptiveVad()
+    thinking.setThinkingHold(true)
+    for (let t = 0; t <= 1800; t += 50) {
+      thinking.processFrame(0.16, 0.78, t)
+    }
+    let endedWhileThinking = false
+    for (let t = 1850; t <= 4000; t += 50) {
+      const out = thinking.processFrame(0.008, 0.2, t)
+      if (out.endedNow) endedWhileThinking = true
+    }
+    assert.equal(endedWhileThinking, false)
+    assert.equal(thinking.isSpeaking(), true)
+    assert.equal(looksUnfinishedUtterance('open chrome and'), true)
+    assert.equal(looksUnfinishedUtterance('What is the capital of France?'), false)
+    assert.equal(looksUnfinishedUtterance('yes'), false)
+    assert.ok(voiceHoldMs('open chrome and') > voiceHoldMs('yes'))
+    assert.equal(mergeVoicePieces('open chrome', 'and go to gmail'), 'open chrome and go to gmail')
+    assert.equal(applySpokenCorrection('open gmail no wait open chrome'), 'open chrome')
+    assert.equal(applySpokenCorrection('open notepad no no wait open this'), 'open this')
+    assert.equal(applySpokenCorrection('open chrome no no wait this this'), 'this')
+    assert.equal(applySpokenCorrection('no no wait this this'), 'this')
+    assert.equal(applySpokenCorrection('fill the email no no wait fill the form'), 'fill the form')
+    assert.equal(applySpokenCorrection('What is the capital of France?'), 'What is the capital of France?')
+    assert.equal(applySpokenCorrection("let's meet at 5 no wait 6"), "let's meet at 6")
+    assert.equal(applySpokenCorrection('send it Friday no wait Monday'), 'send it Monday')
+    assert.equal(applySpokenCorrection('I actually enjoyed the movie'), 'I actually enjoyed the movie')
+    assert.equal(applySpokenCorrection('coffee at 2 actually 3'), 'coffee at 3')
+    assert.equal(mergeVoicePieces('open gmail', 'no wait open chrome'), 'open chrome')
+    assert.equal(looksUnfinishedUtterance('open chrome no wait'), true)
+
+    const quiet = new Int16Array(1600)
+    for (let i = 0; i < quiet.length; i++) quiet[i] = Math.round(Math.sin(i / 8) * 1800)
+    const boosted = normalizePcm16Chunks([quiet])
+    assert.ok(pcm16Peak(boosted) > pcm16Peak([quiet]))
+  })
+
+  it('builds a realtime listener URL and batches 16 kHz PCM into 100 ms frames', () => {
+    const url = buildRealtimeSttUrl('https://api.sarvam.ai')
+    assert.ok(url.startsWith('wss://api.sarvam.ai/speech-to-text-realtime/ws?'))
+    assert.ok(url.includes('language_code=auto'))
+    assert.ok(url.includes('endpointing=vad'))
+    assert.ok(url.includes('mode=codemix'))
+    assert.ok(url.includes('sample_rate=16000'))
+    assert.ok(url.includes('prefix_padding_ms=450'))
+    assert.ok(url.includes('silence_duration_ms=1000'))
+
+    const partial = parseRealtimeSttMessage('{"event":"transcript.partial","text":"open chrome"}')
+    assert.equal(partial?.event, 'transcript.partial')
+    assert.equal(partial?.text, 'open chrome')
+    assert.equal(parseRealtimeSttMessage('not-json'), null)
+
+    const first = new Int16Array(900)
+    const second = new Int16Array(900)
+    const batched = takePcm16Frames(new Int16Array(0), first, 1600)
+    assert.equal(batched.frames.length, 0)
+    assert.equal(batched.rest.length, 900)
+    const next = takePcm16Frames(batched.rest, second, 1600)
+    assert.equal(next.frames.length, 1)
+    assert.equal(next.frames[0].length, 1600)
+    assert.equal(next.rest.length, 200)
   })
 
   it('splits embedded {ENTER} tokens and normalizes human-readable hotkeys', () => {
@@ -614,6 +719,17 @@ describe('DOIT Autonomous Personal Execution OS', () => {
     assert.equal(combo.steps[0].tool, 'win_open_app')
     assert.equal(combo.steps[1].tool, 'vision_loop')
 
+    assert.equal(extractRequestedAppName('Hey, can you open Cursor please?'), 'cursor')
+    assert.equal(resolveAllowedAppName('open Windows Security'), 'windows security')
+    assert.equal(resolveAllowedAppName('steam kholo'), 'steam')
+    const zoom = await planResponsibility('open Zoom', 'en-IN', 'voice', sarvam, policy, 'drive')
+    assert.equal(zoom.steps[0].tool, 'win_open_app')
+    assert.equal(zoom.steps[0].args.appName, 'zoom')
+    const downloads = resolveWindowsPathRequest('open my Downloads folder')
+    assert.ok(downloads && /Downloads$/i.test(downloads))
+    const folderTask = await planResponsibility('open Downloads', 'en-IN', 'voice', sarvam, policy, 'drive')
+    assert.equal(folderTask.steps[0].tool, 'win_open_path')
+
     // Verify 48kHz -> 16kHz PCM downsample & RIFF/WAVE header encoding for Saaras v4
     const fake48k = new Float32Array(4800) // 100ms at 48 kHz
     for (let i = 0; i < fake48k.length; i++) fake48k[i] = Math.sin((2 * Math.PI * 440 * i) / 48000) * 0.5
@@ -623,5 +739,93 @@ describe('DOIT Autonomous Personal Execution OS', () => {
     assert.equal(wav.length, 44 + 1600 * 2)
     assert.equal(String.fromCharCode(wav[0], wav[1], wav[2], wav[3]), 'RIFF')
     assert.equal(String.fromCharCode(wav[8], wav[9], wav[10], wav[11]), 'WAVE')
+  })
+
+  it('routes brain decisions, detects yes/no voice replies, and writes clear ask copy', () => {
+    const chat = parseBrainDecision(
+      '{"kind":"chat","reply":"Paris is the capital of France.","display":"Paris is the capital of France."}',
+      'what is the capital of France?'
+    )
+    assert.equal(chat.kind, 'chat')
+    assert.ok(chat.display.includes('Paris'))
+
+    const ask = parseBrainDecision(
+      '{"kind":"ask_user","question":"Who should I email?","reason":"I need a recipient.","needsText":true}',
+      'send that email'
+    )
+    assert.equal(ask.kind, 'ask_user')
+    assert.equal(ask.needsText, true)
+    assert.equal(ask.question, 'Who should I email?')
+
+    const desktop = parseBrainDecision(
+      '{"kind":"desktop_action","intent":"open Chrome and go to Gmail"}',
+      'open it'
+    )
+    assert.equal(desktop.kind, 'desktop_action')
+    assert.equal(desktop.intent, 'open Chrome and go to Gmail')
+
+    assert.equal(isAffirmativeReply('haan'), true)
+    assert.equal(isAffirmativeReply('yes'), true)
+    assert.equal(isNegativeReply('nahi'), true)
+    assert.equal(isNegativeReply('cancel'), true)
+    assert.equal(polishDisplayAnswer('Certainly, Paris is the capital of France.'), 'Paris is the capital of France.')
+    assert.equal(
+      polishDisplayAnswer('{"display":"Paris is the capital of France.","spoken":"Paris is the capital."}'),
+      'Paris is the capital of France.'
+    )
+    assert.equal(
+      polishDisplayAnswer(
+        'The capital of France is Paris. It is the country\'s largest city.\n\nThe capital of France is Paris. It is the largest city in the country.'
+      ),
+      'The capital of France is Paris. It is the country\'s largest city.'
+    )
+    assert.equal(
+      polishDisplayAnswer(
+        'The capital of France is Paris. It is the country\'s largest city and serves as its political, economic, and cultural center.\nThe capital of France is Paris. It is the largest city in the country and its main political and cultural center.'
+      ),
+      'The capital of France is Paris. It is the country\'s largest city and serves as its political, economic, and cultural center.'
+    )
+    assert.equal(
+      polishDisplayAnswer(
+        'The capital of Italy is Rome. It is the country\'s largest city and has been a major center of politics, culture, and history for centuries. Rome is the capital of Italy.'
+      ),
+      'The capital of Italy is Rome. It is the country\'s largest city and has been a major center of politics, culture, and history for centuries.'
+    )
+    assert.equal(
+      polishDisplayAnswer(
+        'Sunlight scatters when it hits molecules and tiny particles in the atmosphere, and shorter blue wavelengths scatter much more strongly than longer red ones.\n\nSunlight scatters off air molecules more in the blue part of the spectrum, so blue light reaches our eyes from every direction across the sky.'
+      ),
+      'Sunlight scatters when it hits molecules and tiny particles in the atmosphere, and shorter blue wavelengths scatter much more strongly than longer red ones.'
+    )
+    assert.equal(detectReplyLanguage('capital of France?'), 'en-IN')
+    assert.equal(detectReplyLanguage('yeh kaise karun?'), 'hi-IN')
+    assert.ok(clipSpoken('One. Two. Three. Four. Five. Six. Seven. Eight. Nine. Ten.', 24).length <= 24)
+
+    const sendAsk = humanizeApprovalQuestion('Send email after approval', 'Confirm before sending')
+    assert.equal(sendAsk.question, 'Should I send this now?')
+    assert.equal(looksLikeFailedActionFollowUp("It didn't open."), true)
+    assert.equal(looksLikeFailedActionFollowUp('what is the capital of France?'), false)
+    assert.equal(
+      looksLikeClarifyingQuestion('Could you clarify which email you would like me to send?'),
+      true
+    )
+    assert.equal(isBareGreeting('Hi'), true)
+    assert.equal(isBareGreeting('hello!'), true)
+    assert.equal(isBareGreeting('Hi Garvit, hope you are well'), false)
+    assert.equal(looksLikeIndependentRequest('What is 2+2?'), true)
+    assert.equal(looksLikeIndependentRequest('what about Italy?'), false)
+    assert.equal(looksLikeIndependentRequest('Rahul'), false)
+    assert.equal(shouldAnswerPendingAsk('Rahul'), true)
+    assert.equal(shouldAnswerPendingAsk('Hi'), false)
+    assert.equal(shouldAnswerPendingAsk('What is 2+2?'), false)
+    assert.equal(shouldAnswerPendingAsk('yes'), true)
+
+    const brain = new ConversationBrain()
+    brain.remember('user', 'write an email to my professor')
+    brain.remember('assistant', 'Who should I email?')
+    assert.equal(brain.listTurns().length, 2)
+    assert.equal(brain.expireIfIdle(Date.now() + 30_000, 120_000), false)
+    assert.equal(brain.expireIfIdle(Date.now() + 180_000, 120_000), true)
+    assert.equal(brain.listTurns().length, 0)
   })
 })

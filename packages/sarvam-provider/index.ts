@@ -3,6 +3,14 @@
 
 import type { SarvamConnectionState } from '../shared/types'
 
+export {
+  DOIT_STT_KEYTERMS,
+  RealtimeSttSession,
+  buildRealtimeSttUrl,
+  parseRealtimeSttMessage
+} from './realtimeStt'
+export type { RealtimeSttEvent, RealtimeSttHandlers } from './realtimeStt'
+
 export interface SarvamProviderConfig {
   baseUrl: string
   gatewayUrl?: string
@@ -42,6 +50,10 @@ export class SarvamProvider {
    * Resolves a developer-managed API key (local .env or short-lived token from DOIT gateway).
    * Raw keys are never exposed to the renderer process.
    */
+  async resolveApiKey(): Promise<string> {
+    return this.resolveCredential()
+  }
+
   private async resolveCredential(): Promise<string> {
     if (this.config.apiKey && this.config.apiKey.trim().length > 6) {
       return this.config.apiKey.trim()
@@ -112,8 +124,9 @@ export class SarvamProvider {
     audioBuffer: Buffer,
     mimeType = 'audio/webm',
     languageCode = 'unknown',
-    signal?: AbortSignal
-  ): Promise<{ transcript: string; languageCode: string; live: boolean }> {
+    signal?: AbortSignal,
+    extra?: { mode?: 'transcribe' | 'codemix' | 'verbatim'; keyterms?: string[] }
+  ): Promise<{ transcript: string; languageCode: string; languageProbability: number | null; live: boolean }> {
     const key = await this.resolveCredential()
     const endpoint = `${this.config.baseUrl}/speech-to-text`
     // Strip codec suffixes like ";codecs=opus" because Sarvam rejects parameterized MIME types
@@ -130,8 +143,10 @@ export class SarvamProvider {
     const blob = new Blob([new Uint8Array(audioBuffer)], { type: safeMime })
     form.append('file', blob, `voice.${ext}`)
     form.append('model', this.config.sttModel)
-    if (languageCode && languageCode !== 'unknown') {
-      form.append('language_code', languageCode)
+    form.append('mode', extra?.mode || 'transcribe')
+    form.append('language_code', languageCode && languageCode !== 'unknown' ? languageCode : 'unknown')
+    if (extra?.keyterms && extra.keyterms.length > 0) {
+      form.append('keyterms', JSON.stringify(extra.keyterms.slice(0, 50)))
     }
 
     const res = await fetch(endpoint, {
@@ -146,10 +161,15 @@ export class SarvamProvider {
       throw new Error(`Sarvam STT HTTP ${res.status}: ${errText.slice(0, 200)}`)
     }
 
-    const data = (await res.json()) as { transcript?: string; language_code?: string }
+    const data = (await res.json()) as {
+      transcript?: string
+      language_code?: string
+      language_probability?: number | null
+    }
     return {
       transcript: (data.transcript || '').trim(),
       languageCode: data.language_code || languageCode,
+      languageProbability: typeof data.language_probability === 'number' ? data.language_probability : null,
       live: true
     }
   }

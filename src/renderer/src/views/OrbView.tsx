@@ -1,5 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react'
-import { Mic, X, ArrowLeft } from 'lucide-react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Mic, X, ArrowUp, Search } from 'lucide-react'
+import { HoverTip } from '../components/HoverTip'
+import { AskCard } from '../components/AskCard'
+import { OnboardingCard } from '../components/OnboardingCard'
 import { PokeballMark } from '../components/PokeballMark'
 import pikachuGif from '../assets/pokemon/pikachu.gif'
 import gengarGif from '../assets/pokemon/gengar.gif'
@@ -10,7 +13,16 @@ import squirtleGif from '../assets/pokemon/squirtle.gif'
 import lucarioGif from '../assets/pokemon/lucario.gif'
 import snorlaxGif from '../assets/pokemon/snorlax.gif'
 import { AdaptiveVad, analyzeFrequencyBins } from '../lib/voiceVad'
-import { downsampleFloat32To16k, encodePcm16ToWavBytes, uint8ToBase64 } from '../lib/wavEncoder'
+import { looksUnfinishedUtterance } from '../../../../packages/shared/voiceTurn'
+import {
+  downsampleFloat32To16k,
+  encodePcm16ToWavBytes,
+  normalizePcm16Chunks,
+  pcm16Peak,
+  pcm16ToBase64,
+  takePcm16Frames,
+  uint8ToBase64
+} from '../lib/wavEncoder'
 import type { RuntimeSnapshot } from '../../../../packages/shared/types'
 
 const POKEMON_BUDDIES = [
@@ -43,14 +55,221 @@ function shouldShowResultCard(intent: string, status: string): boolean {
   )
 }
 
-const ONBOARD_KEY = 'doit_onboarded_v2'
+function renderInline(text: string, keyPrefix: string): React.ReactNode[] {
+  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).filter(Boolean)
+  return parts.map((part, i) => {
+    if (part.startsWith('**') && part.endsWith('**')) {
+      return (
+        <strong key={`${keyPrefix}-b-${i}`} className="font-semibold text-white">
+          {part.slice(2, -2)}
+        </strong>
+      )
+    }
+    if (part.startsWith('`') && part.endsWith('`')) {
+      return (
+        <code key={`${keyPrefix}-c-${i}`} className="rounded-[5px] bg-white/[0.08] px-1 py-0.5 text-[13px] text-[#f0f0f0]">
+          {part.slice(1, -1)}
+        </code>
+      )
+    }
+    return <span key={`${keyPrefix}-t-${i}`}>{part}</span>
+  })
+}
+
+function FormattedReply({ text }: { text: string }) {
+  const blocks = text.replace(/\r/g, '').trim().split(/\n{2,}/)
+  return (
+    <div className="space-y-2.5">
+      {blocks.map((block, blockIdx) => {
+        const lines = block.split('\n').map((line) => line.trim()).filter(Boolean)
+        const bullets = lines.length > 0 && lines.every((line) => /^([-*•]|\d+[.)])\s+/.test(line))
+        if (bullets) {
+          return (
+            <ul key={`list-${blockIdx}`} className="space-y-1.5 pl-4 list-disc">
+              {lines.map((line, lineIdx) => (
+                <li key={`li-${blockIdx}-${lineIdx}`} className="leading-[1.5]">
+                  {renderInline(line.replace(/^([-*•]|\d+[.)])\s+/, ''), `li-${blockIdx}-${lineIdx}`)}
+                </li>
+              ))}
+            </ul>
+          )
+        }
+        return (
+          <div key={`p-${blockIdx}`} className="space-y-1.5">
+            {lines.map((line, lineIdx) => {
+              const heading = line.match(/^#{1,3}\s+(.+)$/)
+              if (heading) {
+                return (
+                  <div key={`h-${blockIdx}-${lineIdx}`} className="text-[15.5px] font-semibold text-white leading-snug">
+                    {renderInline(heading[1], `h-${blockIdx}-${lineIdx}`)}
+                  </div>
+                )
+              }
+              return (
+                <p key={`line-${blockIdx}-${lineIdx}`} className="leading-[1.55]">
+                  {renderInline(line, `p-${blockIdx}-${lineIdx}`)}
+                </p>
+              )
+            })}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+function ReplyPixels({ leaving }: { leaving: boolean }) {
+  const cols = 16
+  const rows = 10
+  return (
+    <div className={`doit-reply-pixels ${leaving ? 'is-out' : 'is-in'}`} aria-hidden="true">
+      {Array.from({ length: cols * rows }, (_, i) => {
+        const row = Math.floor(i / cols)
+        const col = i % cols
+        const delay = leaving ? row * 14 + col * 5 : (rows - 1 - row) * 16 + col * 5
+        return <span key={i} style={{ animationDelay: `${delay}ms` }} />
+      })}
+    </div>
+  )
+}
+
+function replyCanShareLine(text: string): boolean {
+  const clean = text.replace(/\r/g, '').trim()
+  if (!clean || clean.includes('\n')) return false
+  return !/^([-*•]|\d+[.)])\s+/.test(clean)
+}
+
+function ReplyPanel({
+  tone,
+  text,
+  leaving,
+  onPin,
+  onDismiss
+}: {
+  tone: 'done' | 'error' | 'answer'
+  text: string
+  leaving: boolean
+  onPin: () => void
+  onDismiss: () => void
+}) {
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const [singleLine, setSingleLine] = useState(() => replyCanShareLine(text))
+
+  useLayoutEffect(() => {
+    setSingleLine(replyCanShareLine(text))
+  }, [text])
+
+  useLayoutEffect(() => {
+    if (!singleLine || !bodyRef.current) return
+    if (bodyRef.current.scrollHeight > 32) setSingleLine(false)
+  }, [text, singleLine])
+
+  return (
+    <div
+      data-interactive="true"
+      onClick={onPin}
+      className={`doit-reply ${singleLine ? 'is-single' : ''} ${leaving ? 'doit-reply-out is-leaving' : 'doit-reply-in'} ${tone === 'error' ? 'is-error' : ''}`}
+    >
+      <ReplyPixels leaving={leaving} />
+      <div className="doit-reply-head">
+        <HoverTip label="Close" side="left">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation()
+              onDismiss()
+            }}
+            className="doit-press w-[24px] h-[24px] rounded-full flex items-center justify-center text-white/45 hover:text-white hover:bg-white/[0.08] cursor-pointer"
+          >
+            <X className="w-[13px] h-[13px]" />
+          </button>
+        </HoverTip>
+      </div>
+      <div
+        ref={bodyRef}
+        className={`doit-reply-body text-[14.5px] font-medium leading-[22px] ${singleLine ? '' : 'px-5 pb-4'} ${tone === 'error' ? 'text-[#fecdd3]' : 'text-[#f3f3f3]'}`}
+      >
+        <FormattedReply text={text} />
+      </div>
+    </div>
+  )
+}
+
+const ONBOARD_KEY = 'doit_onboarded_v4'
 const VOICE_TIP_KEY = 'doit_voice_tip_dismissed_v2'
 const DEFAULT_BUDDY_KEY = 'doit_default_buddy_v1'
+const STACK_POS_KEY = 'doit_stack_pos_v2'
+const EDGE_GAP = 16
+const STACK_W = 400
+const STACK_H = 156
+const REPLY_W = 400
+const REPLY_LINE_H = 22
+const REPLY_MAX_LINES = 13
+const REPLY_H = 36 + 16 + REPLY_LINE_H * REPLY_MAX_LINES
+
+type StackEdge = 'top' | 'bottom' | 'left' | 'right'
+
+interface StackPos {
+  edge: StackEdge
+  top: number
+  right: number
+}
+
+function clampFreePos(top: number, right: number): { top: number; right: number } {
+  const maxTop = Math.max(EDGE_GAP, window.innerHeight - STACK_H - EDGE_GAP)
+  const maxRight = Math.max(EDGE_GAP, window.innerWidth - STACK_W - EDGE_GAP)
+  return {
+    top: Math.min(Math.max(EDGE_GAP, Math.round(top)), maxTop),
+    right: Math.min(Math.max(EDGE_GAP, Math.round(right)), maxRight)
+  }
+}
+
+function snapStackPos(top: number, right: number): StackPos {
+  const free = clampFreePos(top, right)
+  const left = window.innerWidth - free.right - STACK_W
+  const bottom = window.innerHeight - free.top - STACK_H
+  const edge = (
+    [
+      ['right', free.right],
+      ['left', left],
+      ['top', free.top],
+      ['bottom', bottom]
+    ] as Array<[StackEdge, number]>
+  ).sort((a, b) => a[1] - b[1])[0][0]
+
+  if (edge === 'right') return { edge, top: free.top, right: EDGE_GAP }
+  if (edge === 'left') return { edge, top: free.top, right: window.innerWidth - STACK_W - EDGE_GAP }
+
+  const centeredRight = Math.max(EDGE_GAP, Math.round((window.innerWidth - STACK_W) / 2))
+  if (edge === 'top') return { edge, top: EDGE_GAP, right: centeredRight }
+
+  const overlapsReply = centeredRight < REPLY_W + EDGE_GAP * 2
+  const bottomTop = overlapsReply
+    ? window.innerHeight - REPLY_H - STACK_H - EDGE_GAP * 2
+    : window.innerHeight - STACK_H - EDGE_GAP
+  return { edge, top: Math.max(EDGE_GAP, bottomTop), right: centeredRight }
+}
+
+function readStackPos(): StackPos {
+  try {
+    const saved = JSON.parse(localStorage.getItem(STACK_POS_KEY) || '') as Partial<StackPos>
+    if (typeof saved.top === 'number' && typeof saved.right === 'number') {
+      return snapStackPos(saved.top, saved.right)
+    }
+  } catch {
+    // use default
+  }
+  return snapStackPos(Math.round(window.innerHeight * 0.32), EDGE_GAP)
+}
+export const MIC_DEVICE_KEY = 'doit_mic_device_v1'
+export const SPEAK_REPLIES_KEY = 'doit_speak_replies_v1'
 
 export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
   const [command, setCommand] = useState('')
   const [showVoiceTip, setShowVoiceTip] = useState(() => !localStorage.getItem(VOICE_TIP_KEY))
   const [showOnboarding, setShowOnboarding] = useState(() => !localStorage.getItem(ONBOARD_KEY))
+  const [onboardStep, setOnboardStep] = useState(0)
+  const [speakReplies, setSpeakReplies] = useState(() => localStorage.getItem(SPEAK_REPLIES_KEY) !== '0')
   // Continuous speech is always enabled — no manual toggle needed!
   const continuous = true
   const [permStatus, setPermStatus] = useState<{ mic: boolean; screen: boolean }>({
@@ -58,7 +277,17 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
     screen: false
   })
   const [resultText, setResultText] = useState<string | null>(null)
+  const [resultTitle, setResultTitle] = useState('DOIT')
+  const [replyPinned, setReplyPinned] = useState(true)
+  const [replyLeaving, setReplyLeaving] = useState(false)
+  const [replyAnim, setReplyAnim] = useState(0)
+  const [pendingWork, setPendingWork] = useState(false)
+  const [stackPos, setStackPos] = useState(() => readStackPos())
+  const sawWorkRef = useRef(false)
+  const replyLeaveTimerRef = useRef<number | null>(null)
   const [liveTranscript, setLiveTranscript] = useState('')
+  const [onboardHeard, setOnboardHeard] = useState('')
+  const liveTranscriptRef = useRef('')
   const [isSpeaking, setIsSpeaking] = useState(false)
   const [amp, setAmp] = useState(0)
   const [docked, setDocked] = useState(true)
@@ -75,8 +304,13 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
   const audioCtxRef = useRef<AudioContext | null>(null)
   const processorRef = useRef<ScriptProcessorNode | null>(null)
   const rafRef = useRef<number | null>(null)
+  const vadTimerRef = useRef<number | null>(null)
+  const [micDeviceId, setMicDeviceId] = useState(() => localStorage.getItem(MIC_DEVICE_KEY) || '')
   const vadRef = useRef<AdaptiveVad>(new AdaptiveVad())
   const lastTaskIdRef = useRef<string | null>(null)
+  const lastReplyKeyRef = useRef('')
+  const resultTextRef = useRef<string | null>(null)
+  const pendingReplyRef = useRef<{ title: string; text: string } | null>(null)
   const continuousRef = useRef(continuous)
   continuousRef.current = continuous
   const ttsAudioRef = useRef<HTMLAudioElement | null>(null)
@@ -86,6 +320,7 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
   useEffect(() => {
     const unsub = window.DOIT?.onSpeakAudio?.(({ audioBase64, mimeType }) => {
       try {
+        if (localStorage.getItem(SPEAK_REPLIES_KEY) === '0') return
         if (ttsAudioRef.current) {
           ttsAudioRef.current.pause()
           ttsAudioRef.current = null
@@ -122,18 +357,31 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
     lastX: 0,
     lastY: 0
   })
+  const stackPosRef = useRef(stackPos)
+  stackPosRef.current = stackPos
+
+  useEffect(() => {
+    const onResize = () => {
+      const snapped = snapStackPos(stackPosRef.current.top, stackPosRef.current.right)
+      stackPosRef.current = snapped
+      setStackPos(snapped)
+    }
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
 
   const state = snapshot?.companionState || 'idle'
   const isListening = state === 'listening'
+  const isWorking = pendingWork || state === 'processing' || state === 'executing'
   const isActive =
     state === 'listening' ||
-    state === 'processing' ||
-    state === 'executing' ||
+    isWorking ||
     state === 'awaiting'
 
   const startPointerDrag = (e: React.PointerEvent) => {
     if ((e.target as HTMLElement).tagName === 'INPUT') return
     dragRef.current = { active: true, moved: false, lastX: e.screenX, lastY: e.screenY }
+    const freeDrag = { top: stackPosRef.current.top, right: stackPosRef.current.right }
     const onMove = (ev: PointerEvent) => {
       if (!dragRef.current.active) return
       const dx = ev.screenX - dragRef.current.lastX
@@ -142,11 +390,19 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
         dragRef.current.moved = true
         dragRef.current.lastX = ev.screenX
         dragRef.current.lastY = ev.screenY
-        window.DOIT?.moveOrbBy?.(dx, dy)
+        freeDrag.top += dy
+        freeDrag.right -= dx
+        const next = snapStackPos(freeDrag.top, freeDrag.right)
+        stackPosRef.current = next
+        setStackPos(next)
       }
     }
     const onUp = () => {
       dragRef.current.active = false
+      const snapped = snapStackPos(stackPosRef.current.top, stackPosRef.current.right)
+      stackPosRef.current = snapped
+      setStackPos(snapped)
+      localStorage.setItem(STACK_POS_KEY, JSON.stringify(snapped))
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
     }
@@ -219,8 +475,49 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
     }
   }, [])
 
-  // Show pure-black result card ONLY when task failed or user asked something to tell
   useEffect(() => {
+    liveTranscriptRef.current = liveTranscript
+  }, [liveTranscript])
+
+  // Show a readable answer/ask card whenever DOIT replies, asks, or fails.
+  resultTextRef.current = resultText
+
+  const showReply = (title: string, text: string) => {
+    if (resultTextRef.current && resultTextRef.current !== text) {
+      pendingReplyRef.current = { title, text }
+      setReplyLeaving(true)
+      if (replyLeaveTimerRef.current) window.clearTimeout(replyLeaveTimerRef.current)
+      replyLeaveTimerRef.current = window.setTimeout(() => {
+        const next = pendingReplyRef.current
+        pendingReplyRef.current = null
+        if (next) {
+          setResultTitle(next.title)
+          setResultText(next.text)
+          setReplyAnim((n) => n + 1)
+        }
+        setReplyLeaving(false)
+        replyLeaveTimerRef.current = null
+      }, 320)
+      setDocked(false)
+      return
+    }
+    setResultTitle(title)
+    setResultText(text)
+    setReplyLeaving(false)
+    setReplyAnim((n) => n + 1)
+    setDocked(false)
+  }
+
+  useEffect(() => {
+    const reply = snapshot?.lastReply
+    if (reply?.text) {
+      const key = `${reply.kind}:${reply.title}:${reply.text}`
+      if (key !== lastReplyKeyRef.current) {
+        lastReplyKeyRef.current = key
+        showReply(reply.title || 'DOIT', reply.text)
+      }
+      return
+    }
     const latest = snapshot?.tasks?.[0]
     if (!latest) return
     if (
@@ -231,10 +528,74 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
       if (shouldShowResultCard(latest.intent, latest.status)) {
         const ev = latest.evidence[latest.evidence.length - 1]?.value
         const msg = ev || latest.spokenSummary || `${latest.intent} — ${latest.status.toLowerCase()}.`
-        setResultText(msg)
+        showReply(latest.status === 'FAILED' ? 'Could not finish' : 'DOIT', msg)
       }
     }
-  }, [snapshot?.tasks])
+  }, [snapshot?.lastReply, snapshot?.tasks])
+
+  const dismissReply = (immediate = false) => {
+    if (replyLeaveTimerRef.current) {
+      window.clearTimeout(replyLeaveTimerRef.current)
+      replyLeaveTimerRef.current = null
+    }
+    pendingReplyRef.current = null
+    if (immediate) {
+      setReplyLeaving(false)
+      setResultText(null)
+      return
+    }
+    setReplyLeaving(true)
+    replyLeaveTimerRef.current = window.setTimeout(() => {
+      setResultText(null)
+      setReplyLeaving(false)
+      replyLeaveTimerRef.current = null
+    }, 420)
+  }
+
+  useEffect(() => {
+    return () => {
+      if (replyLeaveTimerRef.current) window.clearTimeout(replyLeaveTimerRef.current)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (state === 'processing' || state === 'executing') {
+      sawWorkRef.current = true
+      setPendingWork(true)
+    }
+    if (state === 'awaiting' || state === 'listening' || resultText) {
+      setPendingWork(false)
+    }
+    if (state === 'idle' && sawWorkRef.current) {
+      sawWorkRef.current = false
+      setPendingWork(false)
+    }
+  }, [state, resultText])
+
+  useEffect(() => {
+    if (!pendingWork || sawWorkRef.current || state !== 'idle') return
+    const timer = window.setTimeout(() => setPendingWork(false), 8000)
+    return () => window.clearTimeout(timer)
+  }, [pendingWork, state])
+
+  useEffect(() => {
+    const onMic = () => setMicDeviceId(localStorage.getItem(MIC_DEVICE_KEY) || '')
+    window.addEventListener('doit-mic-changed', onMic)
+    return () => window.removeEventListener('doit-mic-changed', onMic)
+  }, [])
+
+  useEffect(() => {
+    const unsub = window.DOIT?.onSttEvent?.((ev) => {
+      if ((ev.type === 'partial' || ev.type === 'final') && ev.text) {
+        setLiveTranscript(ev.text)
+        if (ev.type === 'final') {
+          setOnboardHeard(ev.text)
+          window.setTimeout(() => setLiveTranscript(''), 2800)
+        }
+      }
+    })
+    return () => unsub?.()
+  }, [])
 
   // Sync voiceSessionActive with global hotkeys (Copilot / Ctrl+Shift+Space -> ON; Emergency Stop -> OFF)
   useEffect(() => {
@@ -256,6 +617,8 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
       setAmp(0)
       setLiveTranscript('')
       if (rafRef.current) cancelAnimationFrame(rafRef.current)
+      if (vadTimerRef.current) window.clearInterval(vadTimerRef.current)
+      vadTimerRef.current = null
       try {
         processorRef.current?.disconnect()
       } catch {
@@ -276,8 +639,9 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
     vad.reset()
 
     const PRE_ROLL_SAMPLES = 16000 * 0.45 // 450ms pre-roll at 16 kHz
-    const MAX_UTTERANCE_SAMPLES = 16000 * 20 // 20s safety cap
-    const MIN_UTTERANCE_SAMPLES = 16000 * 0.35 // ignore tiny <350ms clicks/coughs
+    const POST_ROLL_MS = 280
+    const MAX_UTTERANCE_SAMPLES = 16000 * 28 // stay under Saaras 30s REST limit
+    const MIN_UTTERANCE_SAMPLES = 16000 * 0.28 // keep short words like "yes" / "haan"
 
     let preRollChunks: Int16Array[] = []
     let preRollSamples = 0
@@ -287,26 +651,59 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
     let speechPeakRms = 0
     let bargeInSince = 0
     let inFlightStt = false
+    let postRollUntil = 0
+    let streamLive = false
+    let streamSettled = false
+    let streamRest = new Int16Array(0)
+    const pendingStream: Int16Array[] = []
+    let pendingStreamSamples = 0
+    const pendingWavs: string[] = []
 
-    const flushUtterance = () => {
-      if (!capturingSpeech) return
-      capturingSpeech = false
-      const chunksToSend = activeChunks
-      const totalSamples = activeSamples
-      const peak = speechPeakRms
-      activeChunks = []
-      activeSamples = 0
-      speechPeakRms = 0
-      setIsSpeaking(false)
-      window.DOIT?.setSpeakingState?.(false)
+    const emitStreamFrames = (pcm16: Int16Array) => {
+      if (!window.DOIT?.sttChunk) return
+      const taken = takePcm16Frames(streamRest, pcm16, 1600)
+      streamRest = new Int16Array(taken.rest)
+      for (const frame of taken.frames) {
+        window.DOIT.sttChunk(pcm16ToBase64(frame))
+      }
+    }
 
-      // Drop faint room noise or tiny <350ms thumps locally — ZERO wasted Saaras v4 calls!
-      if (cancelled || totalSamples < MIN_UTTERANCE_SAMPLES || peak < 0.016 || !window.DOIT) {
+    const pushStreamPcm = (pcm16: Int16Array) => {
+      if (streamLive) {
+        emitStreamFrames(pcm16)
         return
       }
+      if (streamSettled) return
+      pendingStream.push(pcm16)
+      pendingStreamSamples += pcm16.length
+      while (pendingStreamSamples > 16000 * 1.2 && pendingStream.length > 1) {
+        const removed = pendingStream.shift()!
+        pendingStreamSamples -= removed.length
+      }
+    }
 
-      const wavBytes = encodePcm16ToWavBytes(chunksToSend, 16000)
-      const b64 = uint8ToBase64(wavBytes)
+    void window.DOIT?.startRealtimeListen?.()
+      .then((res) => {
+        if (cancelled) return
+        streamSettled = true
+        streamLive = Boolean(res?.ok)
+        if (streamLive) {
+          for (const chunk of pendingStream) emitStreamFrames(chunk)
+        }
+        pendingStream.length = 0
+        pendingStreamSamples = 0
+      })
+      .catch(() => {
+        if (!cancelled) {
+          streamSettled = true
+          streamLive = false
+        }
+      })
+    const unsubStt = window.DOIT?.onSttEvent?.((ev) => {
+      if (ev.type === 'offline') streamLive = false
+    })
+
+    const sendWav = (b64: string) => {
       setLiveTranscript('Listening…')
       inFlightStt = true
       void (async () => {
@@ -316,25 +713,63 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
             setLiveTranscript(res.transcript)
             setTimeout(() => {
               if (!cancelled) setLiveTranscript('')
-            }, 2200)
+            }, 2800)
           } else if (!cancelled) {
             setLiveTranscript('')
           }
         } finally {
           inFlightStt = false
+          const next = pendingWavs.shift()
+          if (!cancelled && next) sendWav(next)
         }
       })()
     }
 
-    navigator.mediaDevices
-      ?.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-          channelCount: 1
-        }
-      })
+    const flushUtterance = () => {
+      if (!capturingSpeech) return
+      capturingSpeech = false
+      postRollUntil = 0
+      const chunksToSend = activeChunks
+      const totalSamples = activeSamples
+      activeChunks = []
+      activeSamples = 0
+      speechPeakRms = 0
+      setIsSpeaking(false)
+      window.DOIT?.setSpeakingState?.(false)
+
+      if (streamLive) return
+
+      const peak = pcm16Peak(chunksToSend)
+      // Drop faint room noise or tiny clicks locally — keep quiet laptop speech.
+      if (cancelled || totalSamples < MIN_UTTERANCE_SAMPLES || peak < 0.008 || !window.DOIT) {
+        return
+      }
+
+      const wavBytes = encodePcm16ToWavBytes(normalizePcm16Chunks(chunksToSend), 16000)
+      const b64 = uint8ToBase64(wavBytes)
+      if (inFlightStt) pendingWavs.push(b64)
+      else sendWav(b64)
+    }
+
+    const audioConstraint: MediaTrackConstraints = {
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+      channelCount: 1,
+      sampleRate: 48000
+    }
+    if (micDeviceId) audioConstraint.deviceId = { exact: micDeviceId }
+
+    const startMic = (constraints: MediaTrackConstraints) =>
+      navigator.mediaDevices.getUserMedia({ audio: constraints })
+
+    startMic(audioConstraint)
+      .catch(() => startMic({
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+        channelCount: 1
+      }))
       .then((stream) => {
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop())
@@ -380,10 +815,16 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
           const pcm16 = downsampleFloat32To16k(ev.inputBuffer.getChannelData(0), ctx.sampleRate)
           if (pcm16.length === 0) return
 
+          const ttsActiveNow = performance.now() < ttsPlayingUntilRef.current
+          const sendSilence = ttsActiveNow && !capturingSpeech
+          pushStreamPcm(sendSilence ? new Int16Array(pcm16.length) : pcm16)
+
           if (capturingSpeech) {
             activeChunks.push(pcm16)
             activeSamples += pcm16.length
-            if (activeSamples >= MAX_UTTERANCE_SAMPLES) {
+            if (postRollUntil > 0 && performance.now() >= postRollUntil) {
+              flushUtterance()
+            } else if (activeSamples >= MAX_UTTERANCE_SAMPLES) {
               vad.reset()
               flushUtterance()
             }
@@ -429,11 +870,11 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
             } else {
               bargeInSince = 0
             }
-            rafRef.current = requestAnimationFrame(tick)
             return
           }
 
           bargeInSince = 0
+          vad.setThinkingHold(looksUnfinishedUtterance(liveTranscriptRef.current))
           const out = vad.processFrame(rms, speechBandRatio, now)
           setAmp(Math.min(1, out.rms * 9))
 
@@ -441,20 +882,34 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
             speechPeakRms = out.rms
           }
 
-          if (out.startedNow && !inFlightStt) {
-            capturingSpeech = true
-            activeChunks = [...preRollChunks]
-            activeSamples = preRollSamples
-            speechPeakRms = out.rms
+          if (out.startedNow) {
+            if (capturingSpeech && postRollUntil > 0) {
+              // Speech resumed during the hang — keep the same utterance.
+              postRollUntil = 0
+            } else {
+              capturingSpeech = true
+              postRollUntil = 0
+              activeChunks = [...preRollChunks]
+              activeSamples = preRollSamples
+              speechPeakRms = out.rms
+            }
             setIsSpeaking(true)
             window.DOIT?.setSpeakingState?.(true)
-          } else if (out.endedNow && capturingSpeech) {
+          } else if (out.endedNow && capturingSpeech && postRollUntil === 0) {
+            postRollUntil = now + POST_ROLL_MS
+          }
+          if (postRollUntil > 0 && now >= postRollUntil) {
             flushUtterance()
           }
-
-          rafRef.current = requestAnimationFrame(tick)
         }
+        const onVis = () => {
+          if (ctx.state === 'suspended') ctx.resume().catch(() => {})
+        }
+        document.addEventListener('visibilitychange', onVis)
+        vadTimerRef.current = window.setInterval(tick, 20)
         tick()
+        const prevCleanup = () => document.removeEventListener('visibilitychange', onVis)
+        ;(ctx as AudioContext & { __doitVisCleanup?: () => void }).__doitVisCleanup = prevCleanup
       })
       .catch(() => {
         setAmp(0)
@@ -463,7 +918,14 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
 
     return () => {
       cancelled = true
+      streamLive = false
+      unsubStt?.()
+      void window.DOIT?.stopRealtimeListen?.()
       if (rafRef.current) cancelAnimationFrame(rafRef.current)
+      if (vadTimerRef.current) window.clearInterval(vadTimerRef.current)
+      vadTimerRef.current = null
+      const ctx = audioCtxRef.current as (AudioContext & { __doitVisCleanup?: () => void }) | null
+      ctx?.__doitVisCleanup?.()
       try {
         processorRef.current?.disconnect()
       } catch {
@@ -476,50 +938,64 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
       audioCtxRef.current = null
       window.DOIT?.setSpeakingState?.(false)
     }
-  }, [voiceSessionActive])
+  }, [voiceSessionActive, micDeviceId])
 
   const dismissVoiceTip = () => {
     setShowVoiceTip(false)
     localStorage.setItem(VOICE_TIP_KEY, '1')
   }
 
+  useEffect(() => {
+    void window.DOIT?.setOnboardingDemo?.(showOnboarding)
+    if (!showOnboarding) setOnboardHeard('')
+  }, [showOnboarding])
+
+  useEffect(() => {
+    if (!showOnboarding || onboardStep !== 2) return
+    setVoiceSessionActive(true)
+    if (!isListening) window.DOIT?.toggleListening()
+    return () => {
+      setVoiceSessionActive(false)
+      void window.DOIT?.getSnapshot?.().then((snap) => {
+        if (snap?.companionState === 'listening' || snap?.micActive) window.DOIT?.toggleListening()
+        else void window.DOIT?.stopRealtimeListen?.()
+      })
+    }
+  }, [showOnboarding, onboardStep])
+
   const finishOnboarding = () => {
     setShowOnboarding(false)
+    setDocked(false)
     localStorage.setItem(ONBOARD_KEY, '1')
+    void window.DOIT?.setOnboardingDemo?.(false)
+    setVoiceSessionActive(false)
+    if (isListening) window.DOIT?.toggleListening()
+    else void window.DOIT?.stopRealtimeListen?.()
   }
 
-  const requestPermissionsAndContinue = async () => {
+  const runIntent = async (text: string) => {
+    const clean = text.trim()
+    if (!clean) return
+    setCommand('')
+    setPendingWork(true)
+    sawWorkRef.current = false
+    dismissVoiceTip()
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-      stream.getTracks().forEach((t) => t.stop())
-      setPermStatus((p) => ({ ...p, mic: true }))
-      await window.DOIT?.setConsent('mic', true)
+      await window.DOIT?.submitIntent(clean)
     } catch {
-      await window.DOIT?.setConsent('mic', false)
+      setPendingWork(false)
     }
-    try {
-      await window.DOIT?.setConsent('screen', true)
-      setPermStatus((p) => ({ ...p, screen: true }))
-    } catch {
-      await window.DOIT?.setConsent('screen', false)
-    }
-    finishOnboarding()
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    const text = command.trim()
-    if (!text) return
-    setCommand('')
-    setResultText(null)
-    dismissVoiceTip()
-    await window.DOIT?.submitIntent(text)
+    if (isWorking) return
+    await runIntent(command)
   }
 
   const handleMicClick = () => {
     if (dragRef.current.moved) return
     dismissVoiceTip()
-    setResultText(null)
     setVoiceSessionActive(true)
     if (!isListening) window.DOIT?.toggleListening()
   }
@@ -527,6 +1003,8 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
   const handleStop = () => {
     if (dragRef.current.moved) return
     setVoiceSessionActive(false)
+    setPendingWork(false)
+    sawWorkRef.current = false
     ttsAudioRef.current?.pause()
     ttsAudioRef.current = null
     setIsSpeaking(false)
@@ -541,14 +1019,6 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
       setBallOpening(false)
       setDocked(false)
     }, 320)
-  }
-
-  const cycleBuddy = () => {
-    setBuddyIdx((i) => {
-      const next = (i + 1) % POKEMON_BUDDIES.length
-      localStorage.setItem(DEFAULT_BUDDY_KEY, String(next))
-      return next
-    })
   }
 
   const selectBuddy = (idx: number) => {
@@ -572,7 +1042,7 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
     }
     const onDown = (ev: MouseEvent) => {
       const target = ev.target as HTMLElement | null
-      if (!target?.closest('[data-context-menu="true"]')) {
+      if (!target?.closest('[data-context-menu="true"]') && !target?.closest('[data-buddy-menu="true"]')) {
         setContextMenuOpen(false)
       }
     }
@@ -588,43 +1058,52 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
 
   const statusText =
     state === 'awaiting'
-      ? 'Confirm action…'
-      : snapshot?.companionLabel || 'Working…'
+      ? 'Need a quick detail'
+      : snapshot?.companionLabel && !/^(ready|idle|listening|stopped)$/i.test(snapshot.companionLabel)
+        ? snapshot.companionLabel
+        : 'Thinking…'
 
-  const logoIsBlue = isSpeaking || state === 'processing' || state === 'executing'
-  const showDockedPeek = docked && !voiceSessionActive && !isActive && !showOnboarding && !resultText
-
+  const logoIsBlue = isSpeaking || isWorking
+  const showDockedPeek = docked && !voiceSessionActive && !showOnboarding
+  const stackEdge: StackEdge = showDockedPeek ? 'right' : stackPos.edge
+  const stackAlign =
+    stackEdge === 'left' ? 'items-start' : stackEdge === 'right' ? 'items-end' : 'items-center'
+  const replyTone: 'done' | 'error' | 'answer' =
+    resultTitle === 'Could not finish' || resultTitle === 'Stopped' || snapshot?.lastReply?.kind === 'error'
+      ? 'error'
+      : resultTitle === 'Done'
+        ? 'done'
+        : 'answer'
   return (
     <div
-      className={`w-full h-full flex flex-col pt-3 gap-2.5 bg-transparent ${
-        showDockedPeek ? 'items-end justify-start pr-0 overflow-hidden' : 'items-end pr-3'
-      }`}
+      className="relative w-full h-full bg-transparent overflow-hidden"
     >
+      <div
+        className={`absolute flex flex-col gap-2.5 ${stackAlign} ${showDockedPeek ? 'pr-0' : ''}`}
+        style={
+          showDockedPeek
+            ? { top: Math.max(12, stackPos.top - 8), right: 0 }
+            : stackPos.edge === 'left'
+              ? { top: stackPos.top, left: EDGE_GAP }
+              : stackPos.edge === 'right'
+                ? { top: stackPos.top, right: EDGE_GAP }
+                : { top: stackPos.top, left: `calc(50% - ${STACK_W / 2}px)` }
+        }
+      >
       {showDockedPeek ? (
         /* DOCKED RIGHT-EDGE POKEBALL: Hover shows "Got any questions?" popup; click summons buddy; right-click opens menu */
         <div
-          className="relative mt-10 flex items-center gap-2"
+          className="relative flex items-center gap-2"
           onMouseEnter={() => { if (!contextMenuOpen) setBallHovered(true) }}
           onMouseLeave={() => setBallHovered(false)}
           onContextMenu={openContextMenu}
         >
           {ballHovered && !ballOpening && !contextMenuOpen && (
             <div
-              className="relative px-3.5 py-2 rounded-[14px] text-[12.5px] font-medium text-white whitespace-nowrap shadow-2xl pointer-events-none pokemon-pop"
-              style={{
-                background: '#000000',
-                border: '1px solid rgba(255,255,255,0.14)'
-              }}
+              className="doit-glass relative px-3.5 py-2 rounded-[14px] text-[12.5px] font-medium text-white whitespace-nowrap pointer-events-none pokemon-pop"
             >
               Got any questions?
-              <span
-                className="w-2.5 h-2.5 rotate-45 absolute top-1/2 -right-[5px] -translate-y-1/2"
-                style={{
-                  background: '#000000',
-                  borderRight: '1px solid rgba(255,255,255,0.14)',
-                  borderTop: '1px solid rgba(255,255,255,0.14)'
-                }}
-              />
+              <span className="doit-glass w-2.5 h-2.5 rotate-45 absolute top-1/2 -right-[5px] -translate-y-1/2" />
             </div>
           )}
           <button
@@ -648,14 +1127,15 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
             <PokeballMark size={50} opening={ballOpening} speaking={false} />
           </button>
         </div>
-      ) : voiceSessionActive || isListening ? (
+      ) : !showOnboarding && (voiceSessionActive || isListening) && !isWorking && state !== 'awaiting' ? (
         /* CONTINUOUS VOICE SESSION: ONLY the animated Pokemon stays on screen continuously (never flashes prompt bar!) */
         <div
           data-interactive="true"
           onPointerDown={startPointerDrag}
-          className="flex flex-col items-end justify-center pt-2 gap-1.5 cursor-grab active:cursor-grabbing"
+          className={`flex flex-col ${stackAlign} justify-center pt-2 gap-1.5 cursor-grab active:cursor-grabbing`}
         >
           <div className="relative w-[88px] h-[88px] flex items-center justify-center">
+            <span className="listen-ring absolute w-[78px] h-[78px] rounded-full border border-white/25 pointer-events-none" />
             {isSpeaking && (
               <>
                 <span
@@ -663,7 +1143,7 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
                   style={{
                     width: `${56 + Math.round(amp * 28)}px`,
                     height: `${56 + Math.round(amp * 28)}px`,
-                    borderColor: `rgba(56, 189, 248, ${0.4 + amp * 0.4})`
+                    borderColor: `rgba(255, 255, 255, ${0.28 + amp * 0.35})`
                   }}
                 />
                 <span
@@ -671,15 +1151,15 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
                   style={{
                     width: `${74 + Math.round(amp * 34)}px`,
                     height: `${74 + Math.round(amp * 34)}px`,
-                    borderColor: `rgba(37, 99, 235, ${0.28 + amp * 0.28})`
+                    borderColor: `rgba(255, 255, 255, ${0.16 + amp * 0.22})`
                   }}
                 />
               </>
             )}
+            <HoverTip label="Click to stop listening" side="left">
             <button
               type="button"
               onClick={handleStop}
-              title={`Listening (${buddy.name}) — click to stop · hold & drag to move`}
               className="relative cursor-pointer bg-transparent border-0 p-0 transition-transform hover:scale-110"
             >
               <img
@@ -687,146 +1167,143 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
                 alt={buddy.name}
                 draggable={false}
                 className={`w-[68px] h-[68px] object-contain pointer-events-none ${
-                  state === 'processing' || state === 'executing' ? 'pokemon-work' : 'pokemon-float'
+                  isWorking ? 'pokemon-work' : 'pokemon-float'
                 }`}
                 style={{
                   imageRendering: 'pixelated',
-                  filter: logoIsBlue ? 'drop-shadow(0 0 12px rgba(56,189,248,0.85))' : 'none',
+                  filter: logoIsBlue ? 'drop-shadow(0 0 10px rgba(255,255,255,0.28))' : 'none',
                   transition: 'filter 240ms ease'
                 }}
               />
             </button>
+            </HoverTip>
           </div>
 
-          {(liveTranscript || state === 'processing' || state === 'executing' || state === 'awaiting') && (
-            <div
-              className="px-3 py-1 rounded-full text-[11.5px] font-medium text-white max-w-[290px] truncate shadow-xl"
-              style={{
-                backgroundColor: '#000000',
-                border: '1px solid rgba(255, 255, 255, 0.14)'
-              }}
-            >
-              {liveTranscript || statusText}
+          {liveTranscript && !isWorking && (
+            <div className="doit-glass doit-listen-chip px-3.5 py-2 rounded-[14px] text-[12.5px] font-medium text-white max-w-[400px] leading-snug">
+              {liveTranscript}
             </div>
           )}
-        </div>
-      ) : isActive ? (
-        <div
-          data-interactive="true"
-          onPointerDown={startPointerDrag}
-          className="flex flex-col items-end gap-1.5 pt-1 cursor-grab active:cursor-grabbing"
-        >
-          <div className="relative flex items-end pr-2">
-            <img
-              src={buddy.src}
-              alt={buddy.name}
-              draggable={false}
-              className="w-[62px] h-[62px] object-contain pointer-events-none pokemon-work"
-              style={{
-                imageRendering: 'pixelated',
-                filter: logoIsBlue ? 'drop-shadow(0 0 10px rgba(56,189,248,0.75))' : 'none'
-              }}
-            />
-          </div>
 
-          <div
-            className="h-[36px] pl-3.5 pr-1.5 rounded-full flex items-center gap-2.5 shadow-xl"
-            style={{
-              backgroundColor: '#000000',
-              border: '1px solid rgba(255, 255, 255, 0.14)'
-            }}
-          >
-            <span
-              className="w-[7px] h-[7px] rounded-full transition-colors duration-150 shrink-0"
-              style={{ backgroundColor: logoIsBlue ? '#38bdf8' : '#e2e8f0' }}
-            />
-            <span className="text-[12.5px] font-medium text-[#f4f5f7] whitespace-nowrap">
-              {statusText}
-            </span>
-            <button
-              type="button"
-              onClick={handleStop}
-              title="Stop (Ctrl+Shift+X)"
-              className="w-[24px] h-[24px] rounded-full bg-[#f4f5f7] hover:bg-white flex items-center justify-center cursor-pointer shrink-0"
-            >
-              <span className="w-[8px] h-[8px] rounded-[2px] bg-[#1d1e22]" />
-            </button>
-          </div>
         </div>
-      ) : (
+      ) : showOnboarding ? null : (
         /* OPENED STATE: Pokemon pops out asking what work it can help with + Control computer pill right below */
-        <div className="relative flex flex-col items-end gap-2">
-          <div data-interactive="true" onContextMenu={openContextMenu} className="flex items-end gap-2 pr-1 pokemon-pop">
+        <div className={`relative flex flex-col ${stackAlign} gap-2 doit-stack`}>
+          <div
+            data-interactive="true"
+            className={`flex items-end gap-2 pokemon-pop ${stackEdge === 'left' ? 'flex-row-reverse pl-1' : 'pr-1'}`}
+          >
             <div
-              className="rounded-[14px] px-3 py-2 text-[12.5px] font-medium text-white shadow-xl"
-              style={{
-                background: '#000000',
-                border: '1px solid rgba(255,255,255,0.14)'
-              }}
+              className="doit-glass rounded-[14px] px-3 py-2 text-[12.5px] font-medium text-white"
             >
-              What work can I help with?
+              {state === 'awaiting' ? 'Need a quick detail' : 'What work can I help with?'}
             </div>
+            <HoverTip label="Change buddy and settings" side={stackEdge === 'left' ? 'top' : 'left'}>
             <button
               type="button"
-              onClick={cycleBuddy}
-              title={`${buddy.name} — click to switch buddy`}
+              data-interactive="true"
+              data-buddy-menu="true"
+              onPointerDown={startPointerDrag}
+              onClick={() => {
+                if (dragRef.current.moved) return
+                setContextMenuOpen((open) => !open)
+              }}
               className="cursor-pointer bg-transparent border-0 p-0 hover:scale-110 transition-transform"
             >
               <img
                 src={buddy.src}
                 alt={buddy.name}
                 draggable={false}
-                className="w-[54px] h-[54px] object-contain"
-                style={{ imageRendering: 'pixelated' }}
+                className={`w-[54px] h-[54px] object-contain ${isWorking ? 'pokemon-work' : 'pokemon-float'}`}
+                style={{
+                  imageRendering: 'pixelated',
+                  filter: logoIsBlue ? 'drop-shadow(0 0 10px rgba(255,255,255,0.28))' : 'none'
+                }}
               />
             </button>
+            </HoverTip>
           </div>
 
           <div className="relative" data-interactive="true">
             <form
               onSubmit={handleSubmit}
               onPointerDown={startPointerDrag}
-              className="skydive-pill h-[44px] w-[278px] rounded-full flex items-center pl-2.5 pr-2 gap-2 cursor-grab active:cursor-grabbing"
+              className={`doit-glass-pill doit-search-pill h-[46px] w-[400px] rounded-[12px] flex items-center pl-3.5 pr-1.5 gap-2 cursor-grab active:cursor-grabbing ${isWorking ? 'is-busy' : ''}`}
             >
-              <button
-                type="button"
-                onClick={handleMicClick}
-                title="Click to speak · Hold & drag to move anywhere"
-                className="w-[28px] h-[28px] rounded-full flex items-center justify-center shrink-0 cursor-pointer hover:bg-white/[0.08]"
-              >
-                <PokeballMark size={22} speaking={false} />
-              </button>
-              <input
-                value={command}
-                onChange={(e) => setCommand(e.target.value)}
-                placeholder="Control computer"
-                className="flex-1 min-w-0 bg-transparent text-[14px] text-[#f4f5f7] placeholder:text-[#b4b7be] outline-none cursor-text"
-              />
-              <button
-                type="button"
-                onClick={handleMicClick}
-                title="Voice input (Ctrl+Shift+Space)"
-                className="w-[28px] h-[28px] rounded-full flex items-center justify-center text-[#d4d6dc] hover:text-white hover:bg-white/[0.1] transition-colors cursor-pointer shrink-0"
-              >
-                <Mic className="w-[16px] h-[16px]" />
-              </button>
+              <Search className="w-[16px] h-[16px] text-[#8d8d8d] shrink-0" />
+              {isWorking ? (
+                <div className="flex-1 min-w-0 flex items-center gap-2 text-[14px] text-[#cfcfcf]">
+                  <span className="truncate">{statusText}</span>
+                  <span className="flex items-center gap-1">
+                    <span className="doit-dot" />
+                    <span className="doit-dot" />
+                    <span className="doit-dot" />
+                  </span>
+                </div>
+              ) : (
+                <input
+                  value={command}
+                  onChange={(e) => setCommand(e.target.value)}
+                  onPointerDown={(e) => {
+                    e.stopPropagation()
+                    void window.DOIT?.focusOrb?.()
+                  }}
+                  placeholder={state === 'awaiting' ? 'Type your answer' : 'Ask DOIT'}
+                  className="flex-1 min-w-0 bg-transparent text-[14px] text-[#f3f3f3] placeholder:text-[#8d8d8d] outline-none cursor-text"
+                />
+              )}
+              {isWorking ? (
+                <HoverTip label="Stop">
+                  <button
+                    type="button"
+                    onClick={handleStop}
+                    className="doit-press h-[28px] px-2.5 rounded-[10px] bg-white/[0.08] hover:bg-white/[0.14] text-[11px] font-medium text-white/85 cursor-pointer shrink-0"
+                  >
+                    Stop
+                  </button>
+                </HoverTip>
+              ) : command.trim() ? (
+                <HoverTip label="Send">
+                  <button
+                    type="submit"
+                    className="doit-press doit-send w-[30px] h-[30px] rounded-full flex items-center justify-center cursor-pointer shrink-0"
+                  >
+                    <ArrowUp className="w-[15px] h-[15px]" />
+                  </button>
+                </HoverTip>
+              ) : (
+                <HoverTip label="Voice input">
+                  <button
+                    type="button"
+                    onClick={handleMicClick}
+                    className="doit-press w-[28px] h-[28px] rounded-full flex items-center justify-center text-[#c8c8c8] hover:text-white hover:bg-white/[0.08] cursor-pointer shrink-0"
+                  >
+                    <Mic className="w-[16px] h-[16px]" />
+                  </button>
+                </HoverTip>
+              )}
+              <HoverTip label="Dock to ball">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowVoiceTip(false)
+                    setDocked(true)
+                  }}
+                  className="doit-press w-[26px] h-[26px] rounded-full flex items-center justify-center text-white/40 hover:text-white hover:bg-white/[0.08] cursor-pointer shrink-0"
+                >
+                  <X className="w-[12px] h-[12px]" />
+                </button>
+              </HoverTip>
             </form>
-
-            <button
-              type="button"
-              onClick={() => {
-                setShowVoiceTip(false)
-                setDocked(true)
-              }}
-              title="Dock back to right edge (Quit from system tray)"
-              className="absolute -top-2 -right-2 w-[20px] h-[20px] rounded-full bg-[#3a3b40] hover:bg-[#4c4d54] border border-white/15 flex items-center justify-center text-[#d8d9de] cursor-pointer"
-            >
-              <X className="w-[11px] h-[11px]" />
-            </button>
           </div>
 
-          {showVoiceTip && !showOnboarding && (
-            <div data-interactive="true" className="relative mt-2.5 self-end -mr-1">
+          {showVoiceTip && !showOnboarding && !isWorking && !resultText && (
+            <div
+              data-interactive="true"
+              className={`relative mt-2.5 ${
+                stackEdge === 'left' ? 'self-start -ml-1' : stackEdge === 'right' ? 'self-end -mr-1' : 'self-center'
+              }`}
+            >
               <div
                 className="w-3 h-3 rotate-45 absolute -top-1.5 right-6"
                 style={{
@@ -835,7 +1312,7 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
                   borderTop: '1px solid rgba(255,255,255,0.14)'
                 }}
               />
-              <div className="skydive-bubble relative rounded-[12px] px-4 py-3 w-[238px]">
+              <div className="doit-glass relative rounded-[12px] px-4 py-3 w-[260px]">
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <div className="text-[13.5px] font-semibold text-white">
@@ -845,13 +1322,15 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
                       Use your computer entirely hands-free.
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={dismissVoiceTip}
-                    className="text-[#8e9098] hover:text-white cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
+                  <HoverTip label="Dismiss">
+                    <button
+                      type="button"
+                      onClick={dismissVoiceTip}
+                      className="text-[#8e9098] hover:text-white cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </HoverTip>
                 </div>
               </div>
             </div>
@@ -859,64 +1338,98 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
         </div>
       )}
 
-      {showOnboarding && !isActive && (
-        <div data-interactive="true" className="w-[316px] rounded-[16px] overflow-hidden border border-white/14 shadow-2xl bg-[#1d2028]/95 backdrop-blur-xl">
-          <div className="px-4 py-3 border-b border-white/[0.08] flex items-center justify-between">
-            <div className="text-[13px] font-semibold text-white">Allow Mic &amp; Screen Access</div>
-            <button type="button" onClick={finishOnboarding} className="text-[#9e9fa6] hover:text-white cursor-pointer">
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-          <div className="px-4 py-3 text-center space-y-1.5">
-            <div className="text-[15px] font-semibold text-white">Say “Open the Start menu”</div>
-            <div className="text-[12px] text-[#b4b6bc] leading-relaxed">
-              Hold &amp; drag the pill anywhere. Adaptive noise filtering ignores background hum.
-            </div>
-            <div className="flex items-center justify-center gap-3 pt-1 text-[11px] text-[#9ea0a8]">
-              <span>Mic: {permStatus.mic ? 'Allowed' : 'Ready'}</span>
-              <span>·</span>
-              <span>Screen: {permStatus.screen ? 'Allowed' : 'Ready'}</span>
-            </div>
-          </div>
-          <div className="px-3.5 py-2.5 border-t border-white/[0.08] flex items-center justify-between">
-            <button type="button" onClick={finishOnboarding} className="w-7 h-7 rounded-[7px] bg-white/[0.07] hover:bg-white/[0.12] flex items-center justify-center text-[#c8c9ce] cursor-pointer">
-              <ArrowLeft className="w-3.5 h-3.5" />
-            </button>
-            <div className="flex items-center gap-2">
-              <button type="button" onClick={finishOnboarding} className="h-[30px] px-3 rounded-[7px] bg-white/[0.08] hover:bg-white/[0.14] text-[12px] font-medium text-[#e4e5ea] cursor-pointer">
-                Skip
-              </button>
-              <button type="button" onClick={requestPermissionsAndContinue} className="h-[30px] px-3.5 rounded-[7px] bg-[#38bdf8] hover:bg-[#5ccbfa] text-[12px] font-semibold text-[#08131d] cursor-pointer">
-                Allow &amp; Start
-              </button>
-            </div>
+      </div>
+
+      {showOnboarding && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center pointer-events-none">
+          <div className="pointer-events-auto flex items-center justify-center">
+            <OnboardingCard
+              step={onboardStep}
+              micAllowed={permStatus.mic}
+              screenAllowed={permStatus.screen}
+              launchAtStartup={snapshot?.launchAtStartup ?? false}
+              speakReplies={speakReplies}
+              heard={onboardHeard || liveTranscript}
+              listening={voiceSessionActive || isListening}
+              onClose={finishOnboarding}
+              onSkip={finishOnboarding}
+              onBack={() => setOnboardStep((s) => Math.max(0, s - 1))}
+              onToggleStartup={() => window.DOIT?.setStartup(!(snapshot?.launchAtStartup ?? false))}
+              onToggleSpeak={() => {
+                const next = !speakReplies
+                setSpeakReplies(next)
+                localStorage.setItem(SPEAK_REPLIES_KEY, next ? '1' : '0')
+              }}
+              onSpeak={() => {
+                setVoiceSessionActive(true)
+                if (!isListening) window.DOIT?.toggleListening()
+              }}
+              onDemoFilled={() => {
+                setVoiceSessionActive(false)
+                if (isListening) window.DOIT?.toggleListening()
+                else void window.DOIT?.stopRealtimeListen?.()
+              }}
+              onContinue={() => {
+                if (onboardStep === 0) setOnboardStep(1)
+                else if (onboardStep === 1) {
+                  void (async () => {
+                    try {
+                      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+                      stream.getTracks().forEach((t) => t.stop())
+                      setPermStatus((p) => ({ ...p, mic: true }))
+                      await window.DOIT?.setConsent('mic', true)
+                    } catch {
+                      await window.DOIT?.setConsent('mic', false)
+                    }
+                    try {
+                      await window.DOIT?.setConsent('screen', true)
+                      setPermStatus((p) => ({ ...p, screen: true }))
+                    } catch {
+                      await window.DOIT?.setConsent('screen', false)
+                    }
+                    setOnboardStep(2)
+                  })()
+                } else if (onboardStep === 2) {
+                  setOnboardStep(3)
+                } else {
+                  finishOnboarding()
+                }
+              }}
+            />
           </div>
         </div>
       )}
 
-      {resultText && !showOnboarding && (
-        <div data-interactive="true" className="relative w-[300px] mt-1">
-          <button
-            type="button"
-            onClick={() => setResultText(null)}
-            className="absolute -top-2.5 -right-2.5 w-[20px] h-[20px] rounded-full bg-[#3a3b40] hover:bg-[#4e4f56] border border-white/15 flex items-center justify-center text-[#d8d9de] cursor-pointer z-10"
-          >
-            <X className="w-[11px] h-[11px]" />
-          </button>
-          <div className="skydive-result-card rounded-[16px] px-4 py-3.5 text-[14px] font-semibold leading-snug text-white whitespace-pre-wrap">
-            {resultText}
-          </div>
+      {(resultText || snapshot?.activeApproval) && !showOnboarding && (
+        <div data-interactive="true" className="fixed right-4 bottom-4 z-40 flex flex-col items-end gap-2">
+          {snapshot?.activeApproval && <AskCard approval={snapshot.activeApproval} />}
+          {resultText && (
+            <ReplyPanel
+              key={replyAnim}
+              tone={replyTone}
+              text={resultText}
+              leaving={replyLeaving}
+              onPin={() => setReplyPinned(true)}
+              onDismiss={() => dismissReply()}
+            />
+          )}
         </div>
       )}
 
-      {contextMenuOpen && (
+      {contextMenuOpen && !showOnboarding && (
         <div
           data-interactive="true"
           data-context-menu="true"
-          className="fixed top-4 right-4 z-50 w-[196px] rounded-[16px] p-1.5 shadow-2xl"
+          className="doit-glass-strong doit-enter fixed z-50 w-[196px] rounded-[16px] p-1.5"
           style={{
-            background: '#000000',
-            border: '1px solid rgba(255,255,255,0.14)'
+            top: Math.min(stackPos.top + 68, Math.max(12, window.innerHeight - 360)),
+            right: stackPos.edge === 'left' ? 'auto' : stackPos.edge === 'right' ? EDGE_GAP : 'auto',
+            left:
+              stackPos.edge === 'left'
+                ? EDGE_GAP
+                : stackPos.edge === 'right'
+                  ? 'auto'
+                  : 'calc(50% - 98px)'
           }}
         >
           <button
@@ -956,7 +1469,7 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
                 onClick={() => selectBuddy(i)}
                 className="w-full px-2.5 py-1.5 rounded-[10px] flex items-center justify-between text-[12.5px] transition-colors cursor-pointer hover:bg-white/[0.10]"
                 style={{
-                  color: active ? '#38bdf8' : 'rgba(255,255,255,0.85)',
+                  color: active ? '#ffffff' : 'rgba(255,255,255,0.78)',
                   fontWeight: active ? 600 : 400
                 }}
               >
@@ -969,7 +1482,7 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
                   />
                   {b.name}
                 </span>
-                {active && <span className="w-1.5 h-1.5 rounded-full bg-[#38bdf8]" />}
+                {active && <span className="w-1.5 h-1.5 rounded-full bg-white" />}
               </button>
             )
           })}

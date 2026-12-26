@@ -8,11 +8,15 @@ const api = {
   submitIntent: (text: string) => ipcRenderer.invoke('doit:submitIntent', text),
   submitAudio: (base64: string, mimeType: string) =>
     ipcRenderer.invoke('doit:submitAudio', base64, mimeType),
+  startRealtimeListen: () => ipcRenderer.invoke('doit:startRealtimeListen'),
+  stopRealtimeListen: () => ipcRenderer.invoke('doit:stopRealtimeListen'),
+  sttChunk: (audio: string) => ipcRenderer.send('doit:sttChunk', audio),
   replyApproval: (approvalId: string, approved: boolean, value?: string) =>
     ipcRenderer.invoke('doit:replyApproval', approvalId, approved, value),
   setSpeakingState: (speaking: boolean) => ipcRenderer.invoke('doit:setSpeakingState', speaking),
   moveOrbBy: (dx: number, dy: number) => ipcRenderer.invoke('doit:moveOrbBy', dx, dy),
   setOrbClickThrough: (ignore: boolean) => ipcRenderer.invoke('doit:setOrbClickThrough', ignore),
+  focusOrb: () => ipcRenderer.invoke('doit:focusOrb'),
   setMode: (mode: string) => ipcRenderer.invoke('doit:setMode', mode),
   setCursorSpeed: (speed: string) => ipcRenderer.invoke('doit:setCursorSpeed', speed),
   setAnnotationColor: (color: string) => ipcRenderer.invoke('doit:setAnnotationColor', color),
@@ -36,10 +40,19 @@ const api = {
   listSkills: () => ipcRenderer.invoke('doit:listSkills'),
   setStartup: (enabled: boolean) => ipcRenderer.invoke('doit:setStartup', enabled),
   runDemoTask: () => ipcRenderer.invoke('doit:runDemoTask'),
+  setOnboardingDemo: (active: boolean) => ipcRenderer.invoke('doit:setOnboardingDemo', active),
   onSnapshot: (cb: (snap: unknown) => void) => {
     const listener = (_: Electron.IpcRendererEvent, payload: unknown) => cb(payload)
     ipcRenderer.on('doit:snapshot', listener)
     return () => ipcRenderer.removeListener('doit:snapshot', listener)
+  },
+  onSttEvent: (cb: (payload: { type: 'partial' | 'final' | 'speech' | 'offline'; text?: string }) => void) => {
+    const listener = (
+      _: Electron.IpcRendererEvent,
+      payload: { type: 'partial' | 'final' | 'speech' | 'offline'; text?: string }
+    ) => cb(payload)
+    ipcRenderer.on('doit:sttEvent', listener)
+    return () => ipcRenderer.removeListener('doit:sttEvent', listener)
   },
   onSpeakAudio: (cb: (payload: { audioBase64: string; mimeType: string; text: string }) => void) => {
     const listener = (

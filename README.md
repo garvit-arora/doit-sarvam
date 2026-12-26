@@ -17,6 +17,22 @@ DOIT is a voice-first, system-tray-first Windows desktop companion built on **Sa
 - **Policy & prompt-injection engine**: Blocks credential capture through the agent, enforces mandatory floating glass confirmation overlays for destructive/external actions, and strips untrusted instructions.
 - **Evidence-based completion & memory**: Verifies outputs before reporting success; zero raw screenshot/audio retention by default; inspect/disable/wipe memory from Settings.
 
+## Install on Windows
+
+1. Run `DOIT-Setup-1.2.0.exe`.
+2. Keep the default folder, then finish. DOIT opens in the tray.
+3. Allow microphone and screen when asked.
+4. Press `Ctrl+Shift+Space` and speak, or type in the pill.
+
+To build the installer from source:
+
+```bash
+npm install
+npm run dist:win
+```
+
+The setup file is written to `release/DOIT-Setup-1.2.0.exe`.
+
 ## Quick Start
 
 ```bash

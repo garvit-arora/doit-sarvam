@@ -173,11 +173,18 @@ export interface ModelConfig {
   visionModel: string
 }
 
+export interface CompanionReply {
+  kind: 'answer' | 'ask' | 'status' | 'error'
+  title: string
+  text: string
+}
+
 export interface RuntimeSnapshot {
   sarvamState: SarvamConnectionState
   companionState: CompanionState
   companionLabel: string
   lastError: string | null
+  lastReply: CompanionReply | null
   mode: ExecutionMode
   cursorSpeed: CursorSpeed
   annotationColor: string

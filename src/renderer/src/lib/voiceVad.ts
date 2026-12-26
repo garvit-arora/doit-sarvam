@@ -13,6 +13,12 @@ export interface VadConfig {
   minSpeechMs: number
   /** Silence duration (ms) after speech before ending the utterance */
   endSilenceMs: number
+  /** After this much speech, wait longer so mid-sentence pauses are not chopped */
+  longUtteranceMs: number
+  /** Hang time used once the utterance is already a full sentence */
+  longEndSilenceMs: number
+  /** Extra wait when the live transcript still sounds unfinished */
+  thinkingEndSilenceMs: number
 }
 
 export const DEFAULT_VAD_CONFIG: VadConfig = {
@@ -20,7 +26,10 @@ export const DEFAULT_VAD_CONFIG: VadConfig = {
   stopSnrRatio: 1.35,
   minEnergyFloor: 0.009,
   minSpeechMs: 120,
-  endSilenceMs: 650
+  endSilenceMs: 1500,
+  longUtteranceMs: 1400,
+  longEndSilenceMs: 2100,
+  thinkingEndSilenceMs: 2700
 }
 
 export interface VadStepOutput {
@@ -41,6 +50,7 @@ export class AdaptiveVad {
   private speechStartAt = 0
   private lastSpeechAt = 0
   private candidateStartAt = 0
+  private thinkingHold = false
   public readonly config: VadConfig
 
   constructor(partial?: Partial<VadConfig>) {
@@ -52,6 +62,11 @@ export class AdaptiveVad {
     this.speechStartAt = 0
     this.lastSpeechAt = 0
     this.candidateStartAt = 0
+    this.thinkingHold = false
+  }
+
+  setThinkingHold(active: boolean): void {
+    this.thinkingHold = active
   }
 
   getNoiseFloor(): number {
@@ -100,10 +115,18 @@ export class AdaptiveVad {
     } else {
       if (aboveStop) {
         this.lastSpeechAt = nowMs
-      } else if (nowMs - this.lastSpeechAt >= this.config.endSilenceMs) {
-        this.speaking = false
-        this.candidateStartAt = 0
-        endedNow = true
+      } else {
+        const spokenFor = Math.max(0, nowMs - this.speechStartAt)
+        const hangMs = this.thinkingHold
+          ? this.config.thinkingEndSilenceMs
+          : spokenFor >= this.config.longUtteranceMs
+            ? this.config.longEndSilenceMs
+            : this.config.endSilenceMs
+        if (nowMs - this.lastSpeechAt >= hangMs) {
+          this.speaking = false
+          this.candidateStartAt = 0
+          endedNow = true
+        }
       }
     }
 

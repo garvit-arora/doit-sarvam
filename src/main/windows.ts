@@ -28,10 +28,13 @@ function applyFramelessOverlayFixes(win: BrowserWindow): void {
     if (hwnd) void stripWindowChromeWin32(hwnd)
   }
   win.once('ready-to-show', run)
+  win.webContents.on('did-finish-load', run)
   win.on('show', run)
   win.on('focus', run)
   win.on('blur', run)
   run()
+  setTimeout(run, 250)
+  setTimeout(run, 1200)
 }
 
 interface OrbPosition {
@@ -115,10 +118,10 @@ export class DoitWindowManager {
     const display = screen.getPrimaryDisplay().workArea
     const win = new BrowserWindow({
       title: '',
-      width: 364,
-      height: 316,
-      x: Math.round(display.x + display.width - 364),
-      y: Math.round(display.y + display.height * 0.34),
+      width: display.width,
+      height: display.height,
+      x: Math.round(display.x),
+      y: Math.round(display.y),
       type: 'toolbar',
       frame: false,
       thickFrame: false,
@@ -163,8 +166,8 @@ export class DoitWindowManager {
 
   createTrayPopover(): BrowserWindow {
     const win = new BrowserWindow({
-      width: 368,
-      height: 510,
+      width: 392,
+      height: 620,
       show: false,
       title: '',
       type: 'toolbar',
@@ -232,10 +235,10 @@ export class DoitWindowManager {
       const win = new BrowserWindow({
         title: '',
         type: 'toolbar',
-        width: 470,
-        height: 78,
-        x: Math.round(display.x + (display.width - 470) / 2),
-        y: Math.round(display.y + display.height - 130),
+        width: 460,
+        height: 320,
+        x: Math.round(display.x + (display.width - 460) / 2),
+        y: Math.round(display.y + display.height - 360),
         frame: false,
         thickFrame: false,
         titleBarOverlay: false,
@@ -326,8 +329,8 @@ export class DoitWindowManager {
     if (!this.settingsWin || this.settingsWin.isDestroyed()) {
       const win = new BrowserWindow({
         title: '',
-        width: 410,
-        height: 530,
+        width: 430,
+        height: 640,
         type: 'toolbar',
         frame: false,
         thickFrame: false,
@@ -356,6 +359,13 @@ export class DoitWindowManager {
       })
       this.settingsWin = win
     }
+    const display = screen.getPrimaryDisplay().workArea
+    const [width, height] = this.settingsWin.getSize()
+    this.settingsWin.setPosition(
+      Math.round(display.x + (display.width - width) / 2),
+      Math.round(display.y + (display.height - height) / 2),
+      false
+    )
     this.settingsWin.show()
     this.settingsWin.focus()
     return this.settingsWin
