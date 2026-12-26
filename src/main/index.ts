@@ -43,7 +43,7 @@ function loadDotEnv(override = false): string | null {
   }
   return loadedPath
 }
-const activeEnvPath = loadDotEnv(false)
+const activeEnvPath = loadDotEnv(true)
 let envWatcher: FSWatcher | null = null
 let envReloadTimer: NodeJS.Timeout | null = null
 

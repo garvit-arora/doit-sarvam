@@ -301,7 +301,7 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
       window.DOIT?.setSpeakingState?.(false)
 
       // Drop faint room noise or tiny <350ms thumps locally — ZERO wasted Saaras v4 calls!
-      if (cancelled || totalSamples < MIN_UTTERANCE_SAMPLES || peak < 0.028 || !window.DOIT) {
+      if (cancelled || totalSamples < MIN_UTTERANCE_SAMPLES || peak < 0.016 || !window.DOIT) {
         return
       }
 
@@ -345,6 +345,9 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
 
         const ctx = new AudioContext()
         audioCtxRef.current = ctx
+        if (ctx.state === 'suspended') {
+          ctx.resume().catch(() => {})
+        }
         const src = ctx.createMediaStreamSource(stream)
 
         // Band-pass filter (85Hz - 3800Hz) for clean speech-only VAD energy analysis

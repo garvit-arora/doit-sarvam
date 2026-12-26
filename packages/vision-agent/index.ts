@@ -208,12 +208,16 @@ export function getConfiguredVisionSlots(
       slotKey: `azure:${deployment}`,
       displayName: 'Azure',
       model: deployment,
-      timeoutMs: parsePositiveMs(env.VISION_AZURE_TIMEOUT_MS, 10000),
-      cooldownMs: 45_000,
+      timeoutMs: parsePositiveMs(env.VISION_AZURE_TIMEOUT_MS, 15000),
+      cooldownMs: 30_000,
       key: azureKey,
       endpoint: azureEndpoint.replace(/\/+$/, ''),
       apiVersion: (env.AZURE_OPENAI_API_VERSION || '2025-01-01-preview').trim()
     })
+    // Use Azure exclusively by default (no switching to Gemini/Groq/OpenRouter unless VISION_ALLOW_FALLBACK=true)
+    if ((env.VISION_ALLOW_FALLBACK || '').trim().toLowerCase() !== 'true') {
+      return slots
+    }
   }
 
   // Tier 1 (Primary): Gemini (fast flash-lite primary + secondary flash-lite backup)

@@ -534,13 +534,24 @@ describe('DOIT Autonomous Personal Execution OS', () => {
     assert.equal(calledUrls.length, 1)
     assert.ok(calledUrls[0].includes('generativelanguage.googleapis.com'))
 
-    // 6. When Azure gpt-6.2-sol is configured, it runs FIRST (without unsupported temperature) and falls back to Gemini on error
+    // 6. When Azure gpt-6.2-sol is configured, it runs EXCLUSIVELY by default (no switching to other models)
     resetVisionFailoverState()
-    const azureEnv = {
+    const azureOnlyEnv = {
       AZURE_OPENAI_API_KEY: 'test-azure-key-12345',
       AZURE_OPENAI_ENDPOINT: 'https://example.openai.azure.com',
       AZURE_OPENAI_DEPLOYMENT: 'gpt-6.2-sol',
       ...env
+    }
+    assert.deepEqual(
+      getConfiguredVisionSlots(azureOnlyEnv).map((s) => s.id),
+      ['azure']
+    )
+    assert.equal(getActiveVisionProviderLabel(azureOnlyEnv, 200_000), 'Azure (gpt-6.2-sol)')
+
+    // When VISION_ALLOW_FALLBACK=true, Azure runs FIRST (without unsupported temperature) and falls back to Gemini on error
+    const azureEnv = {
+      ...azureOnlyEnv,
+      VISION_ALLOW_FALLBACK: 'true'
     }
     assert.equal(getActiveVisionProviderLabel(azureEnv, 200_000), 'Azure → Gemini → Groq → OR:free')
     let sawAzureBody: Record<string, unknown> | null = null
