@@ -894,7 +894,7 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
         </div>
       )}
 
-      {resultText && !isActive && !showOnboarding && (
+      {resultText && !showOnboarding && (
         <div data-interactive="true" className="relative w-[300px] mt-1">
           <button
             type="button"
