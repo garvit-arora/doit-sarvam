@@ -28,7 +28,7 @@ li svg{margin-top:6px;flex-shrink:0}
 .demo-label{display:flex;flex-direction:column;gap:3px;color:#121212;font-size:15px;font-weight:500;line-height:22px;letter-spacing:-.15px}
 .demo-label small{font-size:13px;line-height:18px;color:#999695;font-weight:500;letter-spacing:-.13px}
 .panel{overflow:hidden;border-radius:12px;background:#fbfaf9}
-.phone-wrap{display:flex;align-items:center;justify-content:center;padding:32px 48px 0;margin-bottom:-50%}
+.desktop-card{aspect-ratio:16/9;min-height:0}
 .phone{position:relative;display:inline-block;width:100%;pointer-events:none;user-select:none;margin-bottom:4px}
 .phone>img{position:relative;width:100%;height:auto;display:block;z-index:2;transform:scale(1.06)}
 .phone-content{position:absolute;z-index:1;inset:1.5% 3.3%;border-radius:7.5%;overflow:hidden}
@@ -50,6 +50,6 @@ li svg{margin-top:6px;flex-shrink:0}
 .meta code{font:400 15px/20px monospace;opacity:.7}
 .leaving{animation:watch-wallets-fade .22s ease reverse forwards}
 .leaving .modal{animation:none}
-@media(max-width:768px){main{padding:0 24px}#watch-wallets{display:flex;flex-direction:column;gap:16px;padding:40px 0 48px}.panel{width:100%}h1{font-size:36px;line-height:40px}.description{font-size:17px}.copy{width:100%}}
+@media(max-width:768px){main{padding:0 20px}#watch-wallets{display:flex;flex-direction:column;gap:16px;padding:40px 0 48px}.panel{width:100%}h1{font-size:32px;line-height:36px}.description{font-size:16px;line-height:24px}.copy{width:100%}li{font-size:15px}}
 #watch-wallets::before{content:"";position:absolute;top:0;left:0;right:0;height:1px;background:#efedeb}
 }

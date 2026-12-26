@@ -44,13 +44,16 @@ gsap.registerPlugin(ScrollTrigger, ScrollSmoother)
 export default function App() {
   useEffect(() => {
     const ctx = gsap.context(() => {
-      // Create the smooth scroller FIRST!
-      const smoother = ScrollSmoother.create({
-        wrapper: "#smooth-wrapper",
-        content: "#smooth-content",
-        smooth: 2,
-        effects: true
-      })
+      const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      const compact = window.matchMedia("(max-width: 800px), (pointer: coarse)").matches
+      const smoother = compact || reduceMotion
+        ? null
+        : ScrollSmoother.create({
+            wrapper: "#smooth-wrapper",
+            content: "#smooth-content",
+            smooth: 2,
+            effects: true
+          })
 
       // Pin .shape when it reaches the center of the viewport, for 300px
       if (document.querySelector(".shape")) {
@@ -67,15 +70,17 @@ export default function App() {
         const trigger = e.target.closest?.("[data-scroll-to]")
         if (!trigger) return
         const target = trigger.getAttribute("data-scroll-to")
-        if (target && document.querySelector(target)) {
+        const node = target && document.querySelector(target)
+        if (node) {
           e.preventDefault()
-          smoother.scrollTo(target, true, "center center")
+          if (smoother) smoother.scrollTo(target, true, "center center")
+          else node.scrollIntoView({ behavior: "smooth", block: "start" })
         }
       }
       document.addEventListener("click", onClick)
       return () => {
         document.removeEventListener("click", onClick)
-        smoother.kill()
+        smoother?.kill()
       }
     })
 

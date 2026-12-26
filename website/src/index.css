@@ -28,3 +28,46 @@ body {
   isolation: isolate;
   position: relative;
 }
+
+.doit-loop {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: #f6f4f0;
+}
+
+.doit-video-card {
+  position: relative;
+  overflow: hidden;
+  border-radius: 12px;
+  background: #f6f4f0;
+  aspect-ratio: 16 / 9;
+}
+
+.doit-video-fill {
+  position: absolute;
+  inset: 0;
+}
+
+img,
+video {
+  max-width: 100%;
+}
+
+@media (max-width: 800px) {
+  html,
+  body {
+    overflow-x: hidden;
+  }
+
+  #smooth-wrapper,
+  #smooth-content {
+    overflow: visible !important;
+    height: auto !important;
+  }
+
+  .navigation-and-wallet-hero-root {
+    z-index: 50;
+  }
+}

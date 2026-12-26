@@ -41,7 +41,7 @@ h1{font-family:Family,sans-serif;font-size:44px;line-height:48px;letter-spacing:
 .social{padding-top:8px;color:#343433}
 .social svg{display:block;width:20px}
 .quote{padding-top:12px;font-size:17px;line-height:26px;letter-spacing:-.22px;font-weight:400}
-@media(max-width:768px){.friends{display:none}}
+@media(max-width:768px){:scope{padding-right:0}.inner{padding:0 20px}.friends{display:block;padding:48px 0 56px}.section-header{flex-direction:column;padding-bottom:28px}h1{font-size:32px;line-height:36px}.intro p{font-size:16px;line-height:24px}.card{padding:20px;width:min(320px,calc(100vw - 48px))!important;min-width:min(260px,calc(100vw - 48px))!important}.quote{font-size:15px;line-height:22px}.testimonials:before,.testimonials:after{width:28px}}
 /* Align the Family font's visible baseline across the two browser platforms. */
 h1{position:relative;top:-6px}
 }

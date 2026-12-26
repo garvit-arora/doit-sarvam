@@ -38,8 +38,7 @@ export interface RealtimeSttHandlers {
   onClose?: () => void
 }
 
-export function buildRealtimeSttUrl(baseUrl: string, keyterms: string[] = DOIT_STT_KEYTERMS): string {
-  const wsBase = baseUrl.replace(/\/+$/, '').replace(/^http/i, 'ws')
+export function realtimeSttSearch(keyterms: string[] = DOIT_STT_KEYTERMS): string {
   const params = new URLSearchParams({
     language_code: 'auto',
     model: 'saaras:v4',
@@ -54,7 +53,12 @@ export function buildRealtimeSttUrl(baseUrl: string, keyterms: string[] = DOIT_S
     min_speech_duration_ms: '120',
     keyterms: JSON.stringify(keyterms.slice(0, 50))
   })
-  return `${wsBase}/speech-to-text-realtime/ws?${params.toString()}`
+  return params.toString()
+}
+
+export function buildRealtimeSttUrl(baseUrl: string, keyterms: string[] = DOIT_STT_KEYTERMS): string {
+  const wsBase = baseUrl.replace(/\/+$/, '').replace(/^http/i, 'ws')
+  return `${wsBase}/speech-to-text-realtime/ws?${realtimeSttSearch(keyterms)}`
 }
 
 export function parseRealtimeSttMessage(raw: string): RealtimeSttEvent | null {
@@ -67,7 +71,8 @@ export function parseRealtimeSttMessage(raw: string): RealtimeSttEvent | null {
   }
 }
 
-function openSarvamSocket(url: string, key: string): WebSocket {
+function openSarvamSocket(url: string, key: string, useGateway = false): WebSocket {
+  if (useGateway) return new WebSocket(url)
   const Ctor = WebSocket as unknown as {
     new (target: string, init?: { headers?: Record<string, string> } | string[]): WebSocket
   }
@@ -93,7 +98,8 @@ export class RealtimeSttSession {
   constructor(
     private readonly resolveKey: () => Promise<string>,
     private readonly baseUrl: string,
-    private readonly handlers: RealtimeSttHandlers = {}
+    private readonly handlers: RealtimeSttHandlers = {},
+    private readonly gatewayUrl = ''
   ) {}
 
   isOpen(): boolean {
@@ -142,8 +148,10 @@ export class RealtimeSttSession {
 
     this.connecting = (async () => {
       const key = await this.resolveKey()
-      const url = buildRealtimeSttUrl(this.baseUrl)
-      const socket = openSarvamSocket(url, key)
+      const url = this.gatewayUrl
+        ? `${this.gatewayUrl.replace(/\/+$/, '').replace(/^http/i, 'ws')}/v1/stt/realtime?${realtimeSttSearch()}&token=${encodeURIComponent(key)}`
+        : buildRealtimeSttUrl(this.baseUrl)
+      const socket = openSarvamSocket(url, key, Boolean(this.gatewayUrl))
       this.ws = socket
 
       await new Promise<void>((resolve, reject) => {

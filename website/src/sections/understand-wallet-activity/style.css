@@ -30,7 +30,7 @@ li svg{margin-top:6px;flex-shrink:0}
 .watch-label small{font-size:13px;font-weight:500;line-height:18px;color:#494440;opacity:.5}
 .visual{grid-column:1;grid-row:1}
 .panel{overflow:hidden;border-radius:12px;background:color(display-p3 .984314 .980392 .976471)}
-.phone-padding{display:flex;align-items:center;justify-content:center;padding:32px 48px 0;margin-bottom:-50%}
+.desktop-card{aspect-ratio:16/9;min-height:0}
 .phone-wrap{position:relative;line-height:normal}
 .phone{display:inline-block;position:relative;pointer-events:none;user-select:none;width:100%}
 .frame{position:relative;display:block;width:100%;height:auto;transform:scale(1.06);z-index:2}
@@ -51,5 +51,5 @@ li svg{margin-top:6px;flex-shrink:0}
 .player-icon.show{opacity:1}
 .pause{display:flex;gap:10px}
 .pause i{width:12px;height:44px;background:white;border-radius:4px}
-@media(max-width:768px){main{width:100%}#wallet-activity{margin:0 24px;display:flex;flex-direction:column;gap:16px;padding:40px 0 48px}.copy,.visual{width:100%}.visual{order:-1}h1{font-size:36px;line-height:40px}.phone-padding{padding-left:48px;padding-right:48px}}
+@media(max-width:768px){main{width:100%}#wallet-activity{margin:0 20px;display:flex;flex-direction:column;gap:16px;padding:40px 0 48px}.copy,.visual{width:100%}.visual{order:-1}h1{font-size:32px;line-height:36px}.description{font-size:16px;line-height:24px}li{font-size:15px}.phone-padding{padding-left:0;padding-right:0}}
 }

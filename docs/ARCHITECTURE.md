@@ -1,6 +1,6 @@
 # DOIT Architecture
 
-**Developed by Genome Labs** · **Sarvam Year-End Hackathon — Stop Procrastinating**
+**Developed by Genome Labs** · **Sarvam Year-End Hackathon — Beta Testers**
 
 ## Design Principles
 

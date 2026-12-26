@@ -11,8 +11,9 @@
 *{box-sizing:border-box}
 :scope{margin:0;background:white;color:rgb(71,70,69);font-family:Inter,Arial,sans-serif}
 .section-layout{width:min(1024px,calc(100% - 48px));margin:0 auto;display:grid;grid-template-columns:1fr 498px;column-gap:28px;transform:translateX(-3px)}
-#wallet-section{grid-column:2;display:flex;flex-direction:column;gap:12px}
+#queue{grid-column:2;display:flex;flex-direction:column;gap:12px}
 .panel{position:relative;display:flex;align-items:center;justify-content:center;height:223px;margin-bottom:12px;background:color(display-p3 .9843137255 .9803921569 .9764705882);border-radius:12px;overflow:hidden}
+.panel .doit-loop{position:absolute;inset:0}
 .wallet{display:flex;flex-direction:column;gap:1px;padding:12px;width:371px;height:149px;background:white;border-radius:17px;box-shadow:0 1px 6px rgba(0,0,0,.04),0 0 24px rgba(0,0,0,.05);pointer-events:none}
 .asset{height:62px;--delay:.5s}
 .asset.usdc{--delay:2.3s}
@@ -28,6 +29,6 @@ p{font-size:19px;font-weight:400;line-height:27px;letter-spacing:-.3px}
 .badge{transform-origin:17px 16px;transform:scale(0);animation:organise-your-wallet-badge 4.5s infinite;animation-delay:var(--delay)}
 .tint{opacity:0;animation:organise-your-wallet-tint 4.5s infinite;animation-delay:var(--delay)}
 .touch-ring{position:relative;top:4px;left:40%;width:54px;height:54px;border-radius:50%;border:0 solid rgba(255,255,255,.25);box-shadow:0 0 6px rgba(0,0,0,.8),inset 0 0 6px rgba(0,0,0,.8);opacity:0;animation:organise-your-wallet-touch 4.5s infinite;animation-delay:var(--delay)}
-@media(max-width:800px){.section-layout{display:block;max-width:498px;transform:none}.wallet{max-width:calc(100% - 32px)}.asset{max-width:100%}.asset>svg{width:100%;height:62px}}
+@media(max-width:800px){.section-layout{display:flex;flex-direction:column;width:calc(100% - 40px);max-width:498px;transform:none;gap:16px;padding:24px 0 40px}#queue{grid-column:auto}.wallet{max-width:calc(100% - 32px)}.asset{max-width:100%}.asset>svg{width:100%;height:62px}p{font-size:16px;line-height:24px}}
 .pressed{opacity:0;animation:organise-your-wallet-pressed 4.5s infinite;animation-delay:var(--delay)}
 }

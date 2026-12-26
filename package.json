@@ -10,7 +10,9 @@
     "preview": "electron-vite preview",
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json --composite false",
     "typecheck:web": "tsc --noEmit -p tsconfig.web.json --composite false",
-    "typecheck": "npm run typecheck:node && npm run typecheck:web",
+    "typecheck:gateway": "npm --prefix apps/gateway run build",
+    "typecheck": "npm run typecheck:node && npm run typecheck:web && npm run typecheck:gateway",
+    "gateway": "npm --prefix apps/gateway run dev",
     "dist:win": "npm run build && electron-builder --win --x64",
     "dist:store": "npm run build && electron-builder --win appx --x64"
   },
@@ -66,6 +68,7 @@
     "framer-motion": "^12.6.2",
     "lucide-react": "^0.487.0",
     "three": "^0.174.0",
+    "ws": "^8.23.4",
     "zustand": "^5.0.3"
   },
   "devDependencies": {
@@ -74,6 +77,7 @@
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.1",
     "@types/three": "^0.174.0",
+    "@types/ws": "^8.18.2",
     "@vitejs/plugin-react": "^4.3.4",
     "electron": "^37.10.3",
     "electron-builder": "^26.18.0",

@@ -20,13 +20,13 @@ a:focus-visible{outline:2px solid #848281;transition:none}
 .post-content{display:flex;flex-direction:column;gap:20px}
 .post-media{display:flex;flex-direction:column;gap:24px}
 .image-container{position:relative;display:flex;align-items:center;justify-content:center;overflow:hidden;border-radius:12px;background:#fbfaf9;margin-bottom:5px}
-.image-container img{display:block;width:100%;height:auto;transition:transform 180ms}
+.image-container img{display:block;width:100%;height:240px;object-fit:cover;transition:transform 180ms}
 .image-container:hover img{transform:scale(1.02)}
 .date{font-size:15px;line-height:22px;font-weight:400;letter-spacing:-.13px;color:#848281}
 .post-copy{display:flex;flex-direction:column;gap:8px;align-items:flex-start}
 h2{font-size:23px;line-height:25px;font-weight:500;letter-spacing:-.44px;color:#121212}
 .description{font-size:17px;line-height:26px;letter-spacing:-.22px;font-weight:400;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical}
-@media(max-width:768px){.latest{padding-top:48px}}
+@media(max-width:768px){:scope{padding-right:0}.container{padding:0 20px}.latest{padding-top:48px}h2{font-size:20px;line-height:24px}.description{font-size:16px;line-height:24px}}
 @media(max-width:580px){.posts{padding:28px 0;grid-template-columns:1fr;gap:0}}
 @media(max-width:420px){h1{font-size:32px;line-height:35px;letter-spacing:-.69px}}
 }

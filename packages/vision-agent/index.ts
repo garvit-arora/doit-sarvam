@@ -21,6 +21,7 @@ import {
 } from '../freefall-adapter/winDesktop'
 import { mapNormalizedToDisplay } from '../freefall-adapter/coordinates'
 import type { CursorSpeed, DisplayInfo, ScreenAnnotation } from '../shared/types'
+import { getGatewayToken, getGatewayUrl } from '../gateway-client'
 
 export interface AtomicVisionAction {
   action:
@@ -231,6 +232,21 @@ export function getConfiguredVisionSlots(
     if ((env.VISION_ALLOW_FALLBACK || '').trim().toLowerCase() !== 'true') {
       return slots
     }
+  }
+
+  const gatewayUrl = getGatewayUrl(env)
+  if (slots.length === 0 && gatewayUrl) {
+    slots.push({
+      id: 'azure',
+      slotKey: 'azure:gateway',
+      displayName: 'Azure',
+      model: (env.AZURE_OPENAI_DEPLOYMENT || 'gpt-6.2-sol').trim(),
+      timeoutMs: parsePositiveMs(env.VISION_AZURE_TIMEOUT_MS, 20000),
+      cooldownMs: 30_000,
+      key: 'gateway',
+      endpoint: gatewayUrl
+    })
+    return slots
   }
 
   // Tier 1 (Primary): Gemini (fast flash-lite primary + secondary flash-lite backup)
@@ -525,6 +541,32 @@ async function callVisionSlot(
   mimeType: 'image/png' | 'image/jpeg',
   fetchImpl: typeof fetch
 ): Promise<VisionBrainResponse> {
+  if (slot.id === 'azure' && slot.key === 'gateway') {
+    const token = await getGatewayToken(slot.endpoint || getGatewayUrl())
+    const res = await fetchWithTimeout(
+      fetchImpl,
+      `${(slot.endpoint || getGatewayUrl()).replace(/\/+$/, '')}/v1/vision`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          system: SYSTEM_PROMPT,
+          prompt: userText,
+          imageBase64: base64Img,
+          mimeType
+        })
+      },
+      slot.timeoutMs,
+      'DOIT gateway vision'
+    )
+    if (!res.ok) {
+      const errTxt = await res.text().catch(() => '')
+      throw new VisionProviderError(`DOIT gateway vision HTTP ${res.status}: ${errTxt.slice(0, 200)}`, res.status)
+    }
+    const data = (await res.json()) as { content?: string }
+    return parseVisionJson(data.content || '', 'DOIT gateway vision')
+  }
+
   if (slot.id === 'azure') {
     const url = buildAzureUrl(slot)
     // GPT-5 / GPT-6 / o-series deployments reject non-default temperature and run fastest with reasoning_effort: 'low'
@@ -1114,6 +1156,17 @@ export async function runVisualComputerLoop(
         callbacks.onStepLog?.(step.label || step.action)
 
         if (step.action === 'done') {
+          const needsWork = /\b(open|click|type|fill|go to|launch|search|play|write|compose|check)\b/i.test(activeGoal)
+          if (needsWork && actionCount === 0) {
+            const fg = await getForegroundWindow()
+            const alreadyOpen =
+              /\b(gmail|inbox|e-?mail|mail)\b/i.test(activeGoal) && /gmail|inbox|mail/i.test(`${fg.title} ${fg.processName}`)
+            if (!alreadyOpen) {
+              history.push('(Rejected done: no desktop action has been taken yet)')
+              callbacks.onStepLog?.('Still working…')
+              continue
+            }
+          }
           callbacks.onCursorHint(null)
           return { ok: true, summary: step.answer || step.label || 'Completed.', screenshots }
         }

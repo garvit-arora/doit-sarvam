@@ -1,9 +1,52 @@
-import {useEffect,useState} from 'react';
-const wallets=[['◕','Chrome','Active','#994aff'],['▦','DOIT','Ready','#1c1c1a'],['☁','Saaras','248 ms','#00bbca'],['🛍','Bulbul','Voice','#00b9ee'],['♥','105B','165 ms','#ff9e00'],['●','Win32','14 ms','#00bc87'],['♦','Vision','Live','#1c1c1a'],['▣','Safety','Locked','#ff3156']];
-const tokens=[['♦','Open Chrome','win_app','14 ms','Ready','#050a09'],['◉','Focus URL bar','Ctrl+L','18 ms','Done','#759fd5'],['₮','Type Site','Clean','22 ms','Done','#00ae89'],['$','Press Enter','Real key','12 ms','Done','#0087d9'],['•','Click Compose','Vision','210 ms','Next','#ffd300'],['ılı','Pause Before Send','Policy','0 ms','Safe','#0084ff']];
-function Phone({children}){return <div className="phone"><img className="frame" src="https://assets.21st.dev/42nd/studio/2777743a4ba180922f777b6cce11f4cd89297a18eee40ea76a0a2c437c3fc0de/assets/phone.png" alt=""/><div className="screen"><div className="status"><span>9:41</span><span>▥ ᴖ ▰</span></div><div className="island"/>{children}</div></div>}
-function Onboarding({active,elapsed}){const importing=active&&elapsed>.7&&elapsed<2.5;return <><div className="toolbar"><span>{importing?'‹':'×'}</span><span>ⓘ</span></div><div className={'wallet-stack '+(importing?'importing':'')}><i/><i/><i><b/><em/></i>{importing&&<div className="import-arrow">↓</div>}</div><div className="sheet"><h3>Allow Mic & Screen</h3><p>{importing?"Grant explicit consent once to enable voice and visual control.":'Nothing is captured or transmitted before you allow access.'}</p><div className="import-option"><b>{importing?'▦':'↓'}</b><div>{importing?'Microphone (Saaras v4)':'Import'}<small>{importing?'Push-to-talk or adaptive noise-filtered hands-free listening.':'Add an existing wallet via a Secret Phrase or Private Key.'}</small></div><span>⋮</span></div><div className="import-option"><b>◉</b><div>{importing?'Screen Capture':'Consent Required'}</div></div></div>{active&&<div className="touch onboarding-touch"/>}</>}
-function Mission({active,elapsed}){return <><div className="toolbar"><span>⚙</span><strong>DOIT</strong><span>ⓘ</span></div><div className="wallet-heading">Your Modules <span>♧　＋</span></div><div className="wallet-grid">{wallets.map(([icon,name,balance,color],i)=><div key={name} className={'wallet '+(i===0?'selected':'')+(active&&elapsed>2&&elapsed<3&&i===4?' lifted':'')} style={{background:color}}><b>{icon}</b><span className="dots">•••</span><div>{name}<small>{balance}</small></div></div>)}</div>{active&&<div className="touch mission-touch"/>}</>}
-function TokenList({active,elapsed}){let editing=active&&elapsed>1.1&&elapsed<5;let order=editing&&elapsed>3?[2,0,3,1,4,5]:[0,1,2,3,4,5];return <><div className={'token-title '+(editing?'faded':'')}><b>◕</b><strong>Benji</strong><span>⛶</span></div><div className="token-tabs">{editing?<><span>⇵ Custom</span><b>Done</b></>:<><span>Actions　<span className="muted">Queue</span></span><strong>12/12 pass ⋮</strong></>}</div><div className="tokens">{tokens.map(([icon,name,amount,value,change,color],i)=><div key={name} className={'token '+(editing&&i<3?'highlight':'')} style={{transform:`translateY(${(order.indexOf(i)-i)*32}px)`}}><b className="coin" style={{background:color}}>{icon}</b><div>{name}<small>{amount}</small></div><div className="value">{value}<small className={i<2?'positive':''}>{change}</small></div>{editing&&<span className={'check '+(i<3?'checked':'')}>{i<3?'✓':''}</span>}</div>)}</div>{active&&<div className="touch token-touch"/>}</>}
-function Icon({index}){return <span className="label-icon">{index===0?'★':index===1?<span className="grid-icon">▪▪<br/>▪▪<br/>▪</span>:<span className="stack-icon">▱</span>}</span>}
-export default function App(){const [clock,setClock]=useState(0);useEffect(()=>{let start=performance.now();let id=setInterval(()=>setClock((performance.now()-start)/1000),50);return()=>clearInterval(id)},[]);let t=clock%13.15;let index=t<3.4?0:t<7.216667?1:2;let elapsed=t-(index===0?0:index===1?3.4:7.216667);return <main><section id="onboarding"><h1><span>Effortless setup.</span>Masterful execution.</h1><div className="columns">{['Consent First','Task Routing','Live Queue'].map((name,i)=><div className={'demo '+(index===i?'active':'')} key={name} style={{'--accent':['#00c842','#ffb719','#ff4c06'][i]}}><div className="panel"><div className="phone-crop"><Phone>{i===0?<Onboarding active={index===i} elapsed={elapsed}/>:i===1?<Mission active={index===i} elapsed={elapsed}/>:<TokenList active={index===i} elapsed={elapsed}/>}</Phone></div></div><div className="label"><Icon index={i}/><span>{name}</span></div></div>)}</div></section></main>}
+import { useEffect, useState } from 'react'
+import LoopVideo from '../../LoopVideo.jsx'
+import { MEDIA } from '../../media.js'
+
+const clips = [
+  { clip: MEDIA.speak, label: 'Person talking to a laptop during setup' },
+  { clip: MEDIA.form, label: 'Form filling on a laptop screen' },
+  { clip: MEDIA.desktop, label: 'Desktop screen with an app open' }
+]
+
+export default function App() {
+  const [clock, setClock] = useState(0)
+
+  useEffect(() => {
+    const start = performance.now()
+    const id = setInterval(() => setClock((performance.now() - start) / 1000), 50)
+    return () => clearInterval(id)
+  }, [])
+
+  const t = clock % 13.15
+  const index = t < 3.4 ? 0 : t < 7.216667 ? 1 : 2
+
+  return (
+    <main>
+      <section id="onboarding">
+        <h1>
+          <span>Effortless setup.</span>
+          Masterful execution.
+        </h1>
+        <div className="columns">
+          {['Consent First', 'Task Routing', 'Live Queue'].map((name, i) => (
+            <div
+              className={'demo ' + (index === i ? 'active' : '')}
+              key={name}
+              style={{ '--accent': ['#00c842', '#ffb719', '#ff4c06'][i] }}
+            >
+              <div className="panel">
+                <div className="doit-video-card">
+                  <LoopVideo clip={clips[i].clip} label={clips[i].label} />
+                </div>
+              </div>
+              <div className="label">
+                <span className="label-icon">{i === 0 ? '★' : i === 1 ? <span className="grid-icon">▪▪<br />▪▪<br />▪</span> : <span className="stack-icon">▱</span>}</span>
+                <span>{name}</span>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+    </main>
+  )
+}

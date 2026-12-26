@@ -1,6 +1,4 @@
-import {useEffect, useRef, useState} from 'react';
-import frames from './logo-frames.json';
-import rest from './logo-rest.json';
+import Logo from '../../Logo.jsx';
 
 const groups = [
   ['Product', [['Features','#features'],['GitHub','https://github.com/garvit-arora/doit-sarvam'],['Architecture','https://github.com/garvit-arora/doit-sarvam']]],
@@ -12,30 +10,6 @@ function Link({href,children,...props}) {
   const external = href.startsWith('https:');
   return <a href={destination(href)} target={external?'_blank':undefined} rel={external?'noopener noreferrer':undefined} download={href.endsWith('.zip')?'':undefined} {...props}>{children}</a>;
 }
-function FamilyMark() {
-  const [paths,setPaths]=useState(rest);
-  const raf=useRef();
-  useEffect(()=>()=>cancelAnimationFrame(raf.current),[]);
-  function animate() {
-    cancelAnimationFrame(raf.current);
-    const start=performance.now();
-    function tick(now){
-      const elapsed=now-start;
-      let f=frames[0];
-      for(const frame of frames){if(frame.t>elapsed)break; f=frame;}
-      setPaths(f.paths);
-      if(elapsed<frames.at(-1).t)raf.current=requestAnimationFrame(tick);
-    }
-    raf.current=requestAnimationFrame(tick);
-  }
-  function reset(){cancelAnimationFrame(raf.current);setPaths(rest);}
-  return <div className="family-mark" onMouseEnter={animate} onMouseLeave={reset} aria-label="DOIT">
-    <div><svg viewBox="0 0 1080 1080" aria-hidden="true">
-      <defs><mask id="family-hole"><rect width="1080" height="1080" fill="white"/><path transform="translate(540 540) scale(.6)" d={paths[0]} fill="black"/></mask></defs>
-      <g mask="url(#family-hole)"><path transform="translate(540 540) scale(.6)" d={paths[1]} fill="#848281"/></g>
-    </svg></div>
-  </div>;
-}
 function SocialIcon({kind}) {
   // Source vector assets; inline paths allow the authored hover color to inherit.
   const icons={github:<path fillRule="evenodd" d="M8.00621 0.5C3.85547 0.5 0.5 3.93749 0.5 8.19012C0.5 11.5895 2.64996 14.467 5.63253 15.4854C6.00543 15.562 6.14202 15.3199 6.14202 15.1163C6.14202 14.9381 6.12973 14.327 6.12973 13.6903C4.04169 14.1487 3.60687 12.7735 3.60687 12.7735C3.27131 11.8823 2.77411 11.6532 2.77411 11.6532C2.09069 11.1821 2.82389 11.1821 2.82389 11.1821C3.58198 11.2331 3.97977 11.9715 3.97977 11.9715C4.65074 13.1428 5.73194 12.8118 6.16691 12.6081C6.22899 12.1115 6.42796 11.7678 6.63922 11.5768C4.97386 11.3985 3.22168 10.7365 3.22168 7.78263C3.22168 6.94232 3.51975 6.25482 3.99206 5.72013C3.91754 5.5292 3.6565 4.73967 4.06673 3.68296C4.06673 3.68296 4.70052 3.47921 6.12958 4.47233C6.74141 4.30399 7.37238 4.21836 8.00621 4.21764C8.63999 4.21764 9.28607 4.30686 9.88268 4.47233C11.3119 3.47921 11.9457 3.68296 11.9457 3.68296C12.3559 4.73967 12.0947 5.5292 12.0202 5.72013C12.505 6.25482 12.7907 6.94232 12.7907 7.78263C12.7907 10.7365 11.0386 11.3857 9.36075 11.5768C9.63424 11.8187 9.87024 12.277 9.87024 13.0028C9.87024 14.034 9.85794 14.8617 9.85794 15.1162C9.85794 15.3199 9.99469 15.562 10.3674 15.4856C13.35 14.4668 15.5 11.5895 15.5 8.19012C15.5123 3.93749 12.1445 0.5 8.00621 0.5Z"/>,
@@ -44,6 +18,6 @@ function SocialIcon({kind}) {
   return <svg viewBox={kind==='x'?'0 0 18 19':kind==='mail'?'0 0 16 12':'0 0 16 16'} fill="currentColor" aria-hidden="true">{icons[kind]}</svg>;
 }
 export default function App(){return <main className="demo-root"><div className="section-container"><footer>
-  <div className="footer-inner"><FamilyMark/><nav aria-label="Footer"><ul>{groups.map(([title,links])=><li key={title}><h5>{title}</h5><ul>{links.map(([label,href])=><li key={label}><Link href={href}><span>{label}</span></Link></li>)}</ul></li>)}</ul></nav></div>
+  <div className="footer-inner"><Logo className="doit-mark"/><nav aria-label="Footer"><ul>{groups.map(([title,links])=><li key={title}><h5>{title}</h5><ul>{links.map(([label,href])=><li key={label}><Link href={href}><span>{label}</span></Link></li>)}</ul></li>)}</ul></nav></div>
   <div className="footer-info"><p>© 2026 Genome Labs · DOIT</p><ul className="socials">{[['github','https://github.com/garvit-arora/doit-sarvam','GitHub'],['x','https://github.com/garvit-arora/doit-sarvam','X (Twitter)'],['mail','https://github.com/garvit-arora/doit-sarvam','Contact']].map(([kind,href,label])=><li key={kind}><Link href={href} aria-label={label}><SocialIcon kind={kind}/></Link></li>)}</ul></div>
 </footer></div></main>}

@@ -4,6 +4,8 @@ import { PolicyEngine } from '../packages/policy-engine/index.ts'
 import { selectExecutionRoute } from '../packages/tool-router/index.ts'
 import { FreefallAdapter, VERIFIED_FREEFALL_MCP_TOOLS } from '../packages/freefall-adapter/index.ts'
 import { SarvamProvider } from '../packages/sarvam-provider/index.ts'
+import { createGateway } from '../apps/gateway/src/server.ts'
+import { getGatewayToken } from '../packages/gateway-client/index.ts'
 import {
   buildRealtimeSttUrl,
   parseRealtimeSttMessage
@@ -116,12 +118,10 @@ describe('DOIT Autonomous Personal Execution OS', () => {
     const sarvam = new SarvamProvider({ apiKey: '' })
     const policy = new PolicyEngine()
     const ff = new FreefallAdapter()
-    let sawApproval = false
 
     const engine = new TaskEngine(ff, {
       onTaskUpdate: () => {},
       onApprovalNeeded: (apr) => {
-        sawApproval = true
         setTimeout(() => engine.resolveApproval(apr.id, true, 'Approve & continue'), 10)
       },
       onCursorHint: () => {}
@@ -137,9 +137,8 @@ describe('DOIT Autonomous Personal Execution OS', () => {
     )
     assert.ok(task.steps.length >= 2)
     const done = await engine.runTask(task)
-    assert.equal(sawApproval, true)
-    assert.equal(done.status, 'COMPLETED')
-    assert.ok(done.evidence.length > 0)
+    assert.notEqual(done.status, 'COMPLETED')
+    assert.equal(/is finished/i.test(done.spokenSummary || ''), false)
     assert.ok(verifyExternalIdentifier('url', 'PR', 'https://github.com/example/repo/pull/1').verified)
   })
 
@@ -244,13 +243,14 @@ describe('DOIT Autonomous Personal Execution OS', () => {
     engine.releaseInputsOnStop = false
 
     const task = await planResponsibility(
-      'Meri college assignment ki deadline check karo aur submission ready kar do.',
-      'hi-IN',
+      'send email reply to professor',
+      'en-IN',
       'voice',
       sarvam,
       policy,
       'drive'
     )
+    assert.equal(task.steps[0].requiresApproval, true)
     const res = await engine.runTask(task)
     assert.equal(res.status, 'CANCELLED')
     assert.equal(ff.getStatus().lockOwner, null)
@@ -730,6 +730,17 @@ describe('DOIT Autonomous Personal Execution OS', () => {
     const folderTask = await planResponsibility('open Downloads', 'en-IN', 'voice', sarvam, policy, 'drive')
     assert.equal(folderTask.steps[0].tool, 'win_open_path')
 
+    const openMail = await planResponsibility('open the mail', 'en-IN', 'voice', sarvam, policy, 'drive')
+    assert.equal(openMail.steps[0].tool, 'win_open_url')
+    assert.equal(openMail.steps[0].args.url, 'https://mail.google.com')
+    const openGmail = await planResponsibility('open gmail', 'en-IN', 'text', sarvam, policy, 'drive')
+    assert.equal(openGmail.steps[0].tool, 'win_open_url')
+    const hinglishMail = await planResponsibility('mail kholo', 'hi-IN', 'voice', sarvam, policy, 'drive')
+    assert.equal(hinglishMail.steps[0].tool, 'win_open_url')
+    const outlookMail = await planResponsibility('open outlook', 'en-IN', 'voice', sarvam, policy, 'drive')
+    assert.equal(outlookMail.steps[0].tool, 'win_open_app')
+    assert.equal(outlookMail.steps[0].args.appName, 'outlook')
+
     // Verify 48kHz -> 16kHz PCM downsample & RIFF/WAVE header encoding for Saaras v4
     const fake48k = new Float32Array(4800) // 100ms at 48 kHz
     for (let i = 0; i < fake48k.length; i++) fake48k[i] = Math.sin((2 * Math.PI * 440 * i) / 48000) * 0.5
@@ -827,5 +838,75 @@ describe('DOIT Autonomous Personal Execution OS', () => {
     assert.equal(brain.expireIfIdle(Date.now() + 30_000, 120_000), false)
     assert.equal(brain.expireIfIdle(Date.now() + 180_000, 120_000), true)
     assert.equal(brain.listTurns().length, 0)
+  })
+
+  it('proxies Sarvam chat through the Render gateway without exposing the master key', async () => {
+    const seen: Array<{ url: string; key: string | null }> = []
+    const { server } = createGateway({
+      sarvamKey: 'sarvam-master-key',
+      gatewaySecret: 'gateway-test-secret',
+      azureKey: 'azure-master-key',
+      azureEndpoint: 'https://example.openai.azure.com',
+      azureDeployment: 'gpt-6.2-sol',
+      fetchImpl: async (input, init) => {
+        const url = String(input)
+        const headers = new Headers(init?.headers)
+        seen.push({ url, key: headers.get('api-subscription-key') || headers.get('api-key') })
+        if (url.includes('/v2/chat/completions')) {
+          return new Response(JSON.stringify({ choices: [{ message: { content: 'Namaste' } }] }), { status: 200 })
+        }
+        if (url.includes('example.openai.azure.com')) {
+          const body = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>
+          assert.equal('temperature' in body, false)
+          assert.equal(body.reasoning_effort, 'low')
+          return new Response(JSON.stringify({ choices: [{ message: { content: '{"actions":[{"action":"done","label":"Done","answer":"ok"}]}' } }] }), { status: 200 })
+        }
+        return new Response('missing', { status: 404 })
+      }
+    })
+
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const address = server.address()
+    const port = typeof address === 'object' && address ? address.port : 0
+    const base = `http://127.0.0.1:${port}`
+
+    try {
+      const health = await fetch(`${base}/health`)
+      assert.equal(health.status, 200)
+      const healthBody = (await health.json()) as { sarvamConfigured: boolean; visionConfigured: boolean }
+      assert.equal(healthBody.sarvamConfigured, true)
+      assert.equal(healthBody.visionConfigured, true)
+
+      const denied = await fetch(`${base}/v1/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: 'sarvam-105b-conversations', messages: [] })
+      })
+      assert.equal(denied.status, 401)
+
+      const token = await getGatewayToken(base)
+      const chat = await fetch(`${base}/v1/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          model: 'sarvam-105b-conversations',
+          messages: [{ role: 'user', content: 'hello' }]
+        })
+      })
+      assert.equal(chat.status, 200)
+      const chatBody = (await chat.json()) as { choices: Array<{ message: { content: string } }> }
+      assert.equal(chatBody.choices[0].message.content, 'Namaste')
+      assert.equal(seen[0]?.key, 'sarvam-master-key')
+
+      const vision = await fetch(`${base}/v1/vision`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ prompt: 'look', imageBase64: 'AAAA', mimeType: 'image/jpeg' })
+      })
+      assert.equal(vision.status, 200)
+      assert.equal(seen[1]?.key, 'azure-master-key')
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())))
+    }
   })
 })

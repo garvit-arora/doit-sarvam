@@ -1,23 +1,18 @@
-import ethereum from './assets/row-0.svg?raw';
-import usdc from './assets/row-1.svg?raw';
+import LoopVideo from '../../LoopVideo.jsx'
+import { MEDIA } from '../../media.js'
 
-// The source is an automatic illustration, with no wallet controls.
-function WalletIllustration() {
-  return <div className="panel" aria-label="Animated demonstration of starring wallet assets">
-    <div className="wallet" aria-hidden="true">
-      <div className="asset ethereum" dangerouslySetInnerHTML={{__html: ethereum}} />
-      <div className="asset usdc" dangerouslySetInnerHTML={{__html: usdc}} />
-    </div>
-  </div>;
-}
 export default function App() {
-  return <main className="section-layout">
-    <section id="wallet-section" aria-labelledby="wallet-heading">
-      <WalletIllustration />
-      <div className="copy">
-        <h1 id="wallet-heading">Queue Multiple Tasks</h1>
-        <p>Speak or type follow-up tasks back-to-back without waiting for the first one to finish. DOIT queues them in order, tracks every step cleanly, and keeps your screen uncluttered.</p>
-      </div>
-    </section>
-  </main>;
+  return (
+    <main className="section-layout">
+      <section id="queue" aria-labelledby="wallet-heading">
+        <div className="panel" aria-label="Desktop work continuing across queued tasks">
+          <LoopVideo clip={MEDIA.desktop} label="Desktop screen with an app open" className="doit-video-fill" />
+        </div>
+        <div className="copy">
+          <h1 id="wallet-heading">Queue Multiple Tasks</h1>
+          <p>Speak or type follow-up tasks back-to-back without waiting for the first one to finish. DOIT queues them in order, tracks every step cleanly, and keeps your screen uncluttered.</p>
+        </div>
+      </section>
+    </main>
+  )
 }

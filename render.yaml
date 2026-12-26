@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: doit-gateway
+    runtime: node
+    plan: free
+    rootDir: apps/gateway
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: SARVAM_API_KEY
+        sync: false
+      - key: DOIT_GATEWAY_SECRET
+        sync: false
+      - key: AZURE_OPENAI_API_KEY
+        sync: false
+      - key: AZURE_OPENAI_ENDPOINT
+        sync: false
+      - key: AZURE_OPENAI_DEPLOYMENT
+        value: gpt-6.2-sol
+      - key: AZURE_OPENAI_API_VERSION
+        value: "2025-01-01-preview"
+      - key: DOIT_RATE_LIMIT_PER_MIN
+        value: "45"

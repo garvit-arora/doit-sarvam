@@ -14,7 +14,6 @@
     "electron.vite.config.*",
     "src/main/**/*",
     "src/preload/**/*",
-    "packages/**/*",
-    "apps/gateway/**/*"
+    "packages/**/*"
   ]
 }

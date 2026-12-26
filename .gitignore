@@ -8,6 +8,9 @@ website/frontend/dist/
 *.log
 .env
 .env.local
+doit-gateway.json
+apps/gateway/node_modules/
+apps/gateway/dist/
 vektor-credentials.json
 
 third-party/freefall/

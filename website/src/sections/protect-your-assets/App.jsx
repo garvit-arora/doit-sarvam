@@ -24,7 +24,7 @@ function TransactionBadge() {
 }
 
 export default function App() {
-  return <main className="section-canvas"><div className="content-grid"><article className="protect-assets" aria-labelledby="protect-title">
+  return <main className="section-canvas"><div className="content-grid"><article className="protect-assets" id="protect" aria-labelledby="protect-title">
     <div className="demo-panel"><TransactionBadge /></div>
     <div className="copy"><p id="protect-title" className="eyebrow">Protect Your Desktop</p><p className="description">Every action passes through DOIT’s policy engine before execution. Credential typing is blocked, consequential external actions pause for confirmation, and Ctrl+Shift+X releases all held inputs instantly.</p></div>
   </article></div></main>;

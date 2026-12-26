@@ -38,7 +38,7 @@ function SecurityIllustration() {
 
 const benefits = ['Mic Consent Gate', 'Screen Consent Gate', 'No Password Typing', 'Approval Before Send', 'Zero Key Exposure'];
 export default function App() {
-  return <main><section className="security-section" aria-labelledby="security-title">
+  return <main><section className="security-section" id="security" aria-labelledby="security-title">
     <div className="security-copy">
       <p className="eyebrow">Secure</p>
       <div className="description">

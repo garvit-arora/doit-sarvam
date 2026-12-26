@@ -3,7 +3,7 @@
 
 import { app, desktopCapturer, globalShortcut, session } from 'electron'
 import { existsSync, readFileSync, watch, type FSWatcher } from 'fs'
-import { join } from 'path'
+import { dirname, join } from 'path'
 import { DoitWindowManager } from './windows'
 import { createDoitTray, createDoitTrayIcon } from './tray'
 import { DoitRuntime } from './runtime'
@@ -12,7 +12,12 @@ import { resetVisionFailoverState } from '../../packages/vision-agent'
 
 // Load local .env into main process environment only (never exposed to renderer)
 function loadDotEnv(override = false): string | null {
-  const candidates = [join(process.cwd(), '.env'), join(app.getAppPath(), '.env')]
+  const candidates = [
+    join(process.cwd(), '.env'),
+    join(app.getAppPath(), '.env'),
+    join(app.getPath('userData'), '.env'),
+    join(dirname(process.execPath), '.env')
+  ]
   let loadedPath: string | null = null
   for (const envPath of candidates) {
     if (!existsSync(envPath)) continue
@@ -43,7 +48,31 @@ function loadDotEnv(override = false): string | null {
   }
   return loadedPath
 }
+
+function loadGatewayConfig(): void {
+  if ((process.env.DOIT_GATEWAY_URL || '').trim()) return
+  const candidates = [
+    join(process.cwd(), 'doit-gateway.json'),
+    join(app.getAppPath(), 'doit-gateway.json'),
+    join(process.resourcesPath || '', 'doit-gateway.json'),
+    join(app.getPath('userData'), 'doit-gateway.json')
+  ]
+  for (const filePath of candidates) {
+    if (!filePath || !existsSync(filePath)) continue
+    try {
+      const data = JSON.parse(readFileSync(filePath, 'utf-8')) as { url?: string }
+      const url = (data.url || '').trim()
+      if (url) {
+        process.env.DOIT_GATEWAY_URL = url
+        return
+      }
+    } catch {
+      // ignore invalid gateway config
+    }
+  }
+}
 const activeEnvPath = loadDotEnv(true)
+loadGatewayConfig()
 let envWatcher: FSWatcher | null = null
 let envReloadTimer: NodeJS.Timeout | null = null
 
@@ -57,6 +86,7 @@ let runtime: DoitRuntime | null = null
 
 app.whenReady().then(() => {
   app.setName('DOIT')
+  loadGatewayConfig()
 
   // Grant microphone ('media') and screen-recording ('display-capture') permissions cleanly
   session.defaultSession.setPermissionCheckHandler((_wc, permission) => {

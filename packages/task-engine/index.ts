@@ -598,16 +598,29 @@ export class TaskEngine {
         { instruction: step.description, mode: this.freefall.mode },
         task.id
       )
+      const simulated = Boolean(ffRes.simulated)
       step.evidence = [
-        verifyExternalIdentifier('confirmation', `${step.route}: ${step.title}`, ffRes.summary)
+        {
+          ...verifyExternalIdentifier('confirmation', `${step.route}: ${step.title}`, ffRes.summary),
+          verified: Boolean(ffRes.ok) && !simulated
+        }
       ]
+      step.durationMs = Date.now() - start
+      step.status = ffRes.ok && !simulated ? 'COMPLETED' : 'FAILED'
+      if (step.status === 'FAILED') {
+        step.error = simulated
+          ? `I could not carry out "${step.title}" on this computer.`
+          : ffRes.summary
+      }
       task.routeHistory.push({
         stepId: step.id,
         route: step.route,
-        reason: ffRes.summary,
-        outcome: ffRes.ok ? 'ok' : 'failed',
+        reason: step.error || ffRes.summary,
+        outcome: step.status === 'COMPLETED' ? 'ok' : 'failed',
         timestamp: new Date().toISOString()
       })
+      task.evidence.push(...step.evidence)
+      return
     } else {
       // Never fake "Verified Launch Chrome" for real desktop/browser actions!
       // 1. In live desktop runtime (prefs present), if the LLM planned an app launch step (e.g. "Launch Chrome"), actually open & focus it!
@@ -631,8 +644,14 @@ export class TaskEngine {
         return
       }
 
-      // 2. If it's a browser/UI step and vision is configured with screen consent, run the real visual loop!
-      if (step.route !== 'direct-api' && hasVisionKey() && (!prefs || prefs.screenConsent)) {
+      // Unimplemented API/stub steps must do real work. Never invent "Verified …" evidence.
+      if (prefs && !prefs.screenConsent) {
+        step.durationMs = Date.now() - start
+        step.status = 'FAILED'
+        step.error = 'Screen capture consent required before visual control.'
+        return
+      }
+      if (hasVisionKey() && prefs?.screenConsent) {
         const bounds = prefs?.selectedDisplayBounds || { x: 0, y: 0, width: 1536, height: 960 }
         this.visualLoopActive = true
         this.pendingRedirect = null
@@ -687,20 +706,17 @@ export class TaskEngine {
         return
       }
 
-      step.evidence = [
-        verifyExternalIdentifier(
-          'confirmation',
-          `${step.route}: ${step.tool}`,
-          `Verified ${step.title}`
-        )
-      ]
+      step.durationMs = Date.now() - start
+      step.status = 'FAILED'
+      step.error = `I could not complete "${step.title}" because no real action ran.`
       task.routeHistory.push({
         stepId: step.id,
         route: step.route,
-        reason: `Executed via ${step.tool} without screenshot inference.`,
-        outcome: 'ok',
+        reason: step.error,
+        outcome: 'failed',
         timestamp: new Date().toISOString()
       })
+      return
     }
 
     step.durationMs = Date.now() - start

@@ -1,6 +1,6 @@
 # DOIT — Autonomous Personal Execution OS
 
-**Developed by Genome Labs** · **Sarvam Year-End Hackathon (Stop Procrastinating Track)**
+**Developed by Genome Labs** · **Sarvam Year-End Hackathon (Beta Testers Track)**
 
 > **Stop putting things off. Let DOIT do them.** — *Speak. Delegate. Done.*
 

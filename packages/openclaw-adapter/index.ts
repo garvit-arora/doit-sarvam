@@ -131,6 +131,39 @@ function buildDeterministicSteps(intent: string): Array<{
 }> {
   const lower = intent.toLowerCase().trim()
 
+  // "Open the mail" must launch a real inbox. Do this before generic mail routing,
+  // which previously planned stub API steps and reported Done without opening anything.
+  const wantsComposeMail = /\b(write|compose|draft|send|reply)\b/.test(lower)
+  const openMailRequest =
+    /\b(?:open|launch|show|check|go\s+to)\s+(?:up\s+)?(?:my\s+|the\s+)?(?:gmail|outlook|inbox|e-?mails?|mails?)\b/i.test(
+      lower
+    ) ||
+    /\b(?:gmail|outlook|inbox|e-?mails?|mails?)\s+(?:kholo|khol\s+do|chalu\s+karo|on\s+karo)\b/i.test(lower)
+  if (openMailRequest && !wantsComposeMail) {
+    if (/\boutlook\b/.test(lower)) {
+      return [
+        {
+          title: 'Open Outlook',
+          description: 'Launch and focus Outlook on Windows.',
+          forceRoute: 'os-accessibility',
+          forceTool: 'win_open_app',
+          usesDesktopControl: true,
+          args: { appName: 'outlook' }
+        }
+      ]
+    }
+    return [
+      {
+        title: 'Open Gmail',
+        description: 'Open Gmail in the default browser.',
+        forceRoute: 'browser-mcp',
+        forceTool: 'win_open_url',
+        usesDesktopControl: false,
+        args: { url: 'https://mail.google.com' }
+      }
+    ]
+  }
+
   // Route complex autonomous workflows (email, job applications, LinkedIn/recruiter outreach, resume-based tasks)
   // straight to the Brain-powered visual loop (plan + persistent working memory scratchpad + micro-batching).
   if (
@@ -396,19 +429,14 @@ function buildDeterministicSteps(intent: string): Array<{
     ]
   }
 
-  if (/\b(email|mail|reply|send|gmail)\b/.test(lower)) {
+  if (/\b(email|mail|reply|send|gmail|inbox)\b/.test(lower)) {
     return [
       {
-        title: 'Locate relevant email thread',
-        description: 'Read Gmail thread context via direct API.'
-      },
-      {
-        title: 'Draft concise reply',
-        description: 'Prepare draft message for user review.'
-      },
-      {
-        title: 'Send email after approval',
-        description: 'Send email message only after explicit confirmation.'
+        title: `Handle mail: "${intent.slice(0, 28)}"`,
+        description: `Use visual desktop control for: ${intent}`,
+        forceRoute: 'freefall-vision',
+        forceTool: 'vision_loop',
+        usesDesktopControl: true
       }
     ]
   }

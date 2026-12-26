@@ -19,7 +19,7 @@ li svg{display:block;margin-top:6px;min-width:18px}
 .illustration{grid-column:1;grid-row:1;padding:66px 0 20px;max-width:500px;line-height:normal}
 .illustration>svg{display:inline-block;overflow:visible;width:435px;height:388px}
 @media(max-width:1100px){.security-section{margin:0 40px;gap:48px}.illustration>svg{max-width:100%;height:auto}}
-@media(max-width:700px){:scope{padding-right:0}.security-section{margin:0 24px;padding:56px 0;grid-template-columns:1fr;gap:36px}.security-copy{grid-column:1}.illustration{padding:0;justify-self:center;max-width:360px}h1{font-size:36px;line-height:40px}.description p{font-size:17px;line-height:25px}ul{gap:14px 24px}li{font-size:15px}}
+@media(max-width:700px){:scope{padding-right:0}.security-section{margin:0 20px;padding:48px 0;grid-template-columns:1fr;gap:28px}.security-copy{grid-column:1}.illustration{padding:0;justify-self:center;max-width:100%}.illustration>svg{width:100%;height:auto}h1{font-size:32px;line-height:36px}.description p{font-size:16px;line-height:24px}ul{grid-template-columns:1fr;width:100%;gap:12px}li{font-size:15px}}
 :scope{-webkit-font-smoothing:antialiased;-webkit-tap-highlight-color:transparent}
 /* Match the source Chromium font baseline across browser platforms. */
 h1{position:relative;top:-6px}

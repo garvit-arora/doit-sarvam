@@ -2,6 +2,7 @@
 // Uses verified Sarvam AI endpoints & model IDs (no OpenAI/Anthropic/Gemini/OpenRouter exposed).
 
 import type { SarvamConnectionState } from '../shared/types'
+import { getGatewayToken, getGatewayUrl } from '../gateway-client'
 
 export {
   DOIT_STT_KEYTERMS,
@@ -42,8 +43,13 @@ export class SarvamProvider {
   getConnectionState(): SarvamConnectionState {
     if (this.config.apiKey && this.config.apiKey.trim().length > 6) return 'connected'
     if (this.shortLivedToken && this.shortLivedToken.expiresAt > Date.now()) return 'connected'
-    if (this.config.gatewayUrl) return 'reconnecting'
+    if (this.config.gatewayUrl || getGatewayUrl()) return 'connected'
     return 'offline-demo'
+  }
+
+  usesGateway(): boolean {
+    const localKey = (this.config.apiKey || '').trim()
+    return Boolean(this.config.gatewayUrl || getGatewayUrl()) && localKey.length <= 6
   }
 
   /**
@@ -61,23 +67,17 @@ export class SarvamProvider {
     if (this.shortLivedToken && this.shortLivedToken.expiresAt > Date.now() + 5000) {
       return this.shortLivedToken.token
     }
-    if (this.config.gatewayUrl) {
-      const res = await fetch(`${this.config.gatewayUrl.replace(/\/+$/, '')}/token`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ client: 'doit-desktop' })
-      })
-      if (!res.ok) throw new Error(`DOIT gateway HTTP ${res.status}`)
-      const data = (await res.json()) as { token?: string; expiresInSec?: number }
-      if (data.token) {
-        this.shortLivedToken = {
-          token: data.token,
-          expiresAt: Date.now() + (data.expiresInSec || 300) * 1000
-        }
-        return data.token
-      }
+    const gatewayUrl = this.config.gatewayUrl || getGatewayUrl()
+    if (gatewayUrl) {
+      const token = await getGatewayToken(gatewayUrl)
+      this.shortLivedToken = { token, expiresAt: Date.now() + 295_000 }
+      return token
     }
     throw new Error('NO_SARVAM_CREDENTIAL')
+  }
+
+  private gatewayBase(): string {
+    return (this.config.gatewayUrl || getGatewayUrl()).replace(/\/+$/, '')
   }
 
   async chat(
@@ -86,15 +86,21 @@ export class SarvamProvider {
   ): Promise<{ content: string; model: string; live: boolean }> {
     const key = await this.resolveCredential()
     const model = options.fast ? this.config.fastModel : this.config.chatModel
-    const endpoint = `${this.config.baseUrl}/v2/chat/completions`
+    const viaGateway = this.usesGateway()
+    const endpoint = viaGateway ? `${this.gatewayBase()}/v1/chat` : `${this.config.baseUrl}/v2/chat/completions`
 
     const res = await fetch(endpoint, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${key}`,
-        'api-subscription-key': key
-      },
+      headers: viaGateway
+        ? {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${key}`
+          }
+        : {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${key}`,
+            'api-subscription-key': key
+          },
       body: JSON.stringify({
         model,
         temperature: options.temperature ?? 0.2,
@@ -128,7 +134,8 @@ export class SarvamProvider {
     extra?: { mode?: 'transcribe' | 'codemix' | 'verbatim'; keyterms?: string[] }
   ): Promise<{ transcript: string; languageCode: string; languageProbability: number | null; live: boolean }> {
     const key = await this.resolveCredential()
-    const endpoint = `${this.config.baseUrl}/speech-to-text`
+    const viaGateway = this.usesGateway()
+    const endpoint = viaGateway ? `${this.gatewayBase()}/v1/stt` : `${this.config.baseUrl}/speech-to-text`
     // Strip codec suffixes like ";codecs=opus" because Sarvam rejects parameterized MIME types
     const cleanMime = (mimeType || 'audio/webm').split(';')[0].trim().toLowerCase()
     const safeMime = cleanMime.includes('wav')
@@ -151,7 +158,7 @@ export class SarvamProvider {
 
     const res = await fetch(endpoint, {
       method: 'POST',
-      headers: { 'api-subscription-key': key },
+      headers: viaGateway ? { Authorization: `Bearer ${key}` } : { 'api-subscription-key': key },
       body: form,
       signal
     })
@@ -179,14 +186,20 @@ export class SarvamProvider {
     options: { language?: string; speaker?: string; pace?: number; signal?: AbortSignal } = {}
   ): Promise<{ base64Wav: string; model: string; live: boolean }> {
     const key = await this.resolveCredential()
-    const endpoint = `${this.config.baseUrl}/text-to-speech`
+    const viaGateway = this.usesGateway()
+    const endpoint = viaGateway ? `${this.gatewayBase()}/v1/tts` : `${this.config.baseUrl}/text-to-speech`
 
     const res = await fetch(endpoint, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'api-subscription-key': key
-      },
+      headers: viaGateway
+        ? {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${key}`
+          }
+        : {
+            'Content-Type': 'application/json',
+            'api-subscription-key': key
+          },
       body: JSON.stringify({
         inputs: [text],
         target_language_code: options.language || 'en-IN',

@@ -672,10 +672,15 @@ export class DoitRuntime {
         const finished = await this.taskEngine.runTask(task)
         const summary =
           finished.steps.length === 1 &&
-          (finished.steps[0].tool === 'win_open_app' || finished.steps[0].tool === 'win_open_path') &&
-          finished.status === 'COMPLETED'
+          finished.status === 'COMPLETED' &&
+          (finished.steps[0].tool === 'win_open_app' || finished.steps[0].tool === 'win_open_path')
             ? `Opened ${prettyOpenLabel(String(finished.steps[0].args.appName || finished.steps[0].args.label || 'it'))}.`
-            : finished.spokenSummary || ''
+            : finished.steps.length === 1 &&
+                finished.status === 'COMPLETED' &&
+                finished.steps[0].tool === 'win_open_url' &&
+                /mail\.google\.com/i.test(String(finished.steps[0].args.url || ''))
+              ? 'Opened Gmail.'
+              : finished.spokenSummary || ''
         if (summary) {
           this.brain.remember('assistant', summary)
           this.publishReply(
@@ -763,7 +768,8 @@ export class DoitRuntime {
               console.error('[DOIT STT] realtime error:', message)
               if (fatal) this.emitSttEvent({ type: 'offline' })
             }
-          }
+          },
+          this.sarvam.usesGateway() ? this.sarvam.config.gatewayUrl : ''
         )
       }
       await this.realtimeStt.start()

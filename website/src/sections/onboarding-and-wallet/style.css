@@ -15,9 +15,9 @@ h1{margin:0;font-size:44px;font-weight:500;line-height:48px;letter-spacing:-1.35
 h1 span{display:block}
 .columns{display:grid;grid-template-columns:repeat(3,1fr);gap:32px;padding-top:51px}
 .demo{display:flex;flex-direction:column;align-items:center;gap:18px;color:var(--accent)}
-.panel{width:100%;padding:32px 48px;overflow:hidden;border-radius:12px;background:#fbfaf9;transform-origin:50% 0;transition:transform .55s cubic-bezier(.22,1.2,.36,1)}
+.panel{width:100%;padding:0;overflow:hidden;border-radius:12px;background:#fbfaf9;transform-origin:50% 0;transition:transform .55s cubic-bezier(.22,1.2,.36,1)}
 .active .panel{transform:scale(1.1)}
-.phone-crop{margin-bottom:-77%}
+.panel .doit-video-card{border-radius:12px}
 .phone{position:relative;width:100%;aspect-ratio:381/751;margin-bottom:4px;pointer-events:none}
 .frame{display:block;position:relative;width:100%;height:100%;transform:scale(1.06);z-index:2}
 .screen{position:absolute;inset:1.5% 3.3%;border-radius:7.5%;overflow:hidden;background:white;color:#080808;font-family:LFE,Arial,sans-serif}
@@ -79,6 +79,6 @@ h3{font-size:12px;margin:0 0 6px;font-weight:500}
 .onboarding-touch{left:80px;top:245px;animation:onboarding-and-wallet-onboard-touch 3.4s both}
 .mission-touch{left:29px;top:247px;background:#ffcd6a;animation:onboarding-and-wallet-mission-touch 3.816667s both}
 .token-touch{right:15px;top:118px;animation:onboarding-and-wallet-token-touch 5.933333s both}
-@media(max-width:768px){section{padding:42px 0 48px}.columns{grid-template-columns:1fr;gap:24px;padding-top:32px}.panel{max-width:320px}.active .panel{transform:none}.active .label{transform:none}h1{font-size:32px;line-height:35px;letter-spacing:-.69px}}
+@media(max-width:768px){main{padding:0 20px}section{padding:42px 0 48px}.columns{grid-template-columns:1fr;gap:24px;padding-top:32px}.panel{max-width:100%}.active .panel{transform:none}.active .label{transform:none}h1{font-size:32px;line-height:35px;letter-spacing:-.69px}}
 .label{font-family:Inter,Arial,sans-serif}
 }
