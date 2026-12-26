@@ -12,6 +12,7 @@ import {
   openUrlInBrowser,
   openWindowsStartMenu,
   releaseAllHeldInputs,
+  resolveAllowedAppName,
   typeTextIntoActiveWindow,
   waitForProcessWindow
 } from '../freefall-adapter/winDesktop'
@@ -555,6 +556,84 @@ export class TaskEngine {
         timestamp: new Date().toISOString()
       })
     } else {
+      // Never fake "Verified Launch Chrome" for real desktop/browser actions!
+      // 1. If the LLM planned an app launch step (e.g. "Launch Chrome"), actually open & focus the app!
+      const fallbackApp =
+        /\b(open|launch|start|focus|switch|run|kholo)\b/i.test(`${step.title} ${step.description}`)
+          ? resolveAllowedAppName(`${step.title} ${step.description}`)
+          : null
+      if (fallbackApp) {
+        const res = await openAllowedApp(fallbackApp)
+        step.evidence = [verifyExternalIdentifier('confirmation', 'win_open_app', res.summary)]
+        step.durationMs = Date.now() - start
+        step.status = res.ok ? 'COMPLETED' : 'FAILED'
+        if (!res.ok) step.error = res.error || res.summary
+        task.routeHistory.push({
+          stepId: step.id,
+          route: 'os-accessibility',
+          reason: res.summary,
+          outcome: res.ok ? 'ok' : 'failed',
+          timestamp: new Date().toISOString()
+        })
+        task.evidence.push(...step.evidence)
+        return
+      }
+
+      // 2. If it's a browser/UI step and vision is configured with screen consent, run the real visual loop!
+      if (step.route !== 'direct-api' && hasVisionKey() && (!prefs || prefs.screenConsent)) {
+        const bounds = prefs?.selectedDisplayBounds || { x: 0, y: 0, width: 1536, height: 960 }
+        this.visualLoopActive = true
+        this.pendingRedirect = null
+        let loopRes: { ok: boolean; summary: string; screenshots: number }
+        try {
+          loopRes = await runVisualComputerLoop(`${task.intent} (step: ${step.title})`, {
+            onCursorHint: this.callbacks.onCursorHint,
+            onStepLog: (label) => {
+              step.title = label
+              this.callbacks.onTaskUpdate({ ...task })
+            },
+            onAnnotate: this.callbacks.onAnnotation,
+            getPerAppNotes: this.callbacks.getPerAppNotes,
+            consumeRedirect: () => {
+              const r = this.pendingRedirect
+              this.pendingRedirect = null
+              return r
+            },
+            annotationColor: prefs?.annotationColor || '#38bdf8',
+            guideOnly: false,
+            isCancelled: () => this.cancelledTasks.has(task.id),
+            cursorSpeed: prefs?.cursorSpeed || 'fast',
+            display: {
+              id: 'active',
+              label: 'Active Display',
+              x: bounds.x,
+              y: bounds.y,
+              width: bounds.width,
+              height: bounds.height,
+              scaleFactor: 1,
+              primary: true
+            }
+          })
+        } finally {
+          this.visualLoopActive = false
+          this.pendingRedirect = null
+        }
+        task.metrics.screenshots += loopRes.screenshots
+        step.evidence = [verifyExternalIdentifier('confirmation', 'vision_loop', loopRes.summary)]
+        step.durationMs = Date.now() - start
+        step.status = loopRes.ok ? 'COMPLETED' : 'FAILED'
+        if (!loopRes.ok) step.error = loopRes.summary
+        task.routeHistory.push({
+          stepId: step.id,
+          route: 'freefall-vision',
+          reason: loopRes.summary,
+          outcome: loopRes.ok ? 'ok' : 'failed',
+          timestamp: new Date().toISOString()
+        })
+        task.evidence.push(...step.evidence)
+        return
+      }
+
       step.evidence = [
         verifyExternalIdentifier(
           'confirmation',

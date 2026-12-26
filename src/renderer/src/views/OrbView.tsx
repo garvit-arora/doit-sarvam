@@ -10,6 +10,7 @@ import squirtleGif from '../assets/pokemon/squirtle.gif'
 import lucarioGif from '../assets/pokemon/lucario.gif'
 import snorlaxGif from '../assets/pokemon/snorlax.gif'
 import { AdaptiveVad, analyzeFrequencyBins } from '../lib/voiceVad'
+import { downsampleFloat32To16k, encodePcm16ToWavBytes, uint8ToBase64 } from '../lib/wavEncoder'
 import type { RuntimeSnapshot } from '../../../../packages/shared/types'
 
 const POKEMON_BUDDIES = [
@@ -30,6 +31,12 @@ interface OrbViewProps {
 function shouldShowResultCard(intent: string, status: string): boolean {
   if (status === 'FAILED') return true
   const lower = intent.toLowerCase().trim()
+  // Polite action requests like "can you open my chrome?" are commands, NOT Q&A cards!
+  const isPoliteActionCommand =
+    /^(?:hey[,\s]+|hi[,\s]+|please[,\s]+)?(?:can|could|would|will)\s+you\s+(?:please\s+)?(open|launch|start|close|play|click|press|scroll|type|write|draft|send|search|switch|go\s+to|focus|minimize|maximize)\b/.test(
+      lower
+    )
+  if (isPoliteActionCommand) return false
   if (lower.endsWith('?')) return true
   return /\b(what|why|how|who|when|where|explain|tell me|analyze|analyse|describe|summarize|read|check|find|compare|research|observe\s+screen|on\s+my\s+screen)\b/.test(
     lower
@@ -66,18 +73,16 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
 
   const streamRef = useRef<MediaStream | null>(null)
   const audioCtxRef = useRef<AudioContext | null>(null)
+  const processorRef = useRef<ScriptProcessorNode | null>(null)
   const rafRef = useRef<number | null>(null)
   const vadRef = useRef<AdaptiveVad>(new AdaptiveVad())
-  const recorderRef = useRef<MediaRecorder | null>(null)
-  const chunksRef = useRef<Blob[]>([])
   const lastTaskIdRef = useRef<string | null>(null)
   const continuousRef = useRef(continuous)
   continuousRef.current = continuous
-  const convoActiveRef = useRef(false)
-  const autoRestartTimerRef = useRef<number | null>(null)
   const ttsAudioRef = useRef<HTMLAudioElement | null>(null)
+  const ttsPlayingUntilRef = useRef<number>(0)
 
-  // Play live Bulbul v3 spoken replies whenever DOIT responds (greetings, Q&A, confirmations)
+  // Play live Bulbul v3 spoken replies whenever DOIT responds — with echo-guard timestamp so DOIT never interrupts itself!
   useEffect(() => {
     const unsub = window.DOIT?.onSpeakAudio?.(({ audioBase64, mimeType }) => {
       try {
@@ -87,14 +92,26 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
         }
         const audio = new Audio(`data:${mimeType || 'audio/wav'};base64,${audioBase64}`)
         ttsAudioRef.current = audio
-        audio.play().catch(() => {})
+        ttsPlayingUntilRef.current = performance.now() + 15000
+        audio.onended = () => {
+          ttsPlayingUntilRef.current = performance.now() + 340
+          if (ttsAudioRef.current === audio) ttsAudioRef.current = null
+        }
+        audio.onerror = () => {
+          ttsPlayingUntilRef.current = performance.now() + 100
+          if (ttsAudioRef.current === audio) ttsAudioRef.current = null
+        }
+        audio.play().catch(() => {
+          ttsPlayingUntilRef.current = 0
+        })
       } catch {
-        // ignore audio playback error
+        ttsPlayingUntilRef.current = 0
       }
     })
     return () => {
       unsub?.()
       ttsAudioRef.current?.pause()
+      ttsPlayingUntilRef.current = 0
     }
   }, [])
 
@@ -229,22 +246,22 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
     }
   }, [state, snapshot?.companionLabel])
 
-  // ONE uninterrupted mic session while voiceSessionActive is true:
-  // Opens getUserMedia ONCE, streams each utterance to Saaras v4 in the background,
-  // and immediately arms the next recording turn on the SAME stream — ZERO prompt-box flicker!
+  // ONE uninterrupted, zero-clip 16 kHz mono WAV voice engine while voiceSessionActive is true:
+  // - Keeps a rolling 450ms PCM pre-roll buffer (zero leading silence, never clips first syllables!)
+  // - Only encodes & sends genuine voice utterances (drops room noise/clicks locally in 0ms)
+  // - Guards against self-interruption while Bulbul v3 is speaking, while allowing loud user barge-in!
   useEffect(() => {
     if (!voiceSessionActive) {
       setIsSpeaking(false)
       setAmp(0)
       setLiveTranscript('')
-      if (recorderRef.current && recorderRef.current.state === 'recording') {
-        try {
-          recorderRef.current.stop()
-        } catch {
-          // ignore
-        }
-      }
       if (rafRef.current) cancelAnimationFrame(rafRef.current)
+      try {
+        processorRef.current?.disconnect()
+      } catch {
+        // ignore
+      }
+      processorRef.current = null
       streamRef.current?.getTracks().forEach((t) => t.stop())
       streamRef.current = null
       audioCtxRef.current?.close().catch(() => {})
@@ -255,55 +272,58 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
     }
 
     let cancelled = false
-    let sawRealSpeech = false
     const vad = vadRef.current
     vad.reset()
 
-    const startRecordingTurn = (stream: MediaStream) => {
-      if (cancelled || !stream.active) return
-      if (recorderRef.current && recorderRef.current.state === 'recording') return
-      try {
-        const mimePref = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-          ? 'audio/webm;codecs=opus'
-          : MediaRecorder.isTypeSupported('audio/webm')
-          ? 'audio/webm'
-          : ''
-        const recorder = mimePref ? new MediaRecorder(stream, { mimeType: mimePref }) : new MediaRecorder(stream)
-        const localChunks: Blob[] = []
-        recorder.ondataavailable = (ev) => {
-          if (ev.data.size > 0) localChunks.push(ev.data)
-        }
-        recorder.onstop = () => {
-          const mime = recorder.mimeType || 'audio/webm'
-          const blob = new Blob(localChunks, { type: mime })
-          // Immediately arm the next recording turn on the SAME open mic stream so zero words are missed!
-          if (!cancelled && stream.active) {
-            sawRealSpeech = false
-            startRecordingTurn(stream)
-          }
-          if (blob.size > 800 && window.DOIT && !cancelled) {
-            setLiveTranscript('Transcribing…')
-            void (async () => {
-              const arr = await blob.arrayBuffer()
-              const bytes = new Uint8Array(arr)
-              let bin = ''
-              for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i])
-              const b64 = btoa(bin)
-              const res = await window.DOIT!.submitAudio(b64, mime).catch(() => ({ transcript: '', live: false }))
-              if (!cancelled) {
-                setLiveTranscript(res.transcript || '')
-                setTimeout(() => {
-                  if (!cancelled) setLiveTranscript('')
-                }, 1800)
-              }
-            })()
-          }
-        }
-        recorder.start(200)
-        recorderRef.current = recorder
-      } catch {
-        // ignore recorder error
+    const PRE_ROLL_SAMPLES = 16000 * 0.45 // 450ms pre-roll at 16 kHz
+    const MAX_UTTERANCE_SAMPLES = 16000 * 20 // 20s safety cap
+    const MIN_UTTERANCE_SAMPLES = 16000 * 0.35 // ignore tiny <350ms clicks/coughs
+
+    let preRollChunks: Int16Array[] = []
+    let preRollSamples = 0
+    let activeChunks: Int16Array[] = []
+    let activeSamples = 0
+    let capturingSpeech = false
+    let speechPeakRms = 0
+    let bargeInSince = 0
+    let inFlightStt = false
+
+    const flushUtterance = () => {
+      if (!capturingSpeech) return
+      capturingSpeech = false
+      const chunksToSend = activeChunks
+      const totalSamples = activeSamples
+      const peak = speechPeakRms
+      activeChunks = []
+      activeSamples = 0
+      speechPeakRms = 0
+      setIsSpeaking(false)
+      window.DOIT?.setSpeakingState?.(false)
+
+      // Drop faint room noise or tiny <350ms thumps locally — ZERO wasted Saaras v4 calls!
+      if (cancelled || totalSamples < MIN_UTTERANCE_SAMPLES || peak < 0.028 || !window.DOIT) {
+        return
       }
+
+      const wavBytes = encodePcm16ToWavBytes(chunksToSend, 16000)
+      const b64 = uint8ToBase64(wavBytes)
+      setLiveTranscript('Listening…')
+      inFlightStt = true
+      void (async () => {
+        try {
+          const res = await window.DOIT!.submitAudio(b64, 'audio/wav').catch(() => ({ transcript: '', live: false }))
+          if (!cancelled && res.transcript) {
+            setLiveTranscript(res.transcript)
+            setTimeout(() => {
+              if (!cancelled) setLiveTranscript('')
+            }, 2200)
+          } else if (!cancelled) {
+            setLiveTranscript('')
+          }
+        } finally {
+          inFlightStt = false
+        }
+      })()
     }
 
     navigator.mediaDevices
@@ -322,12 +342,12 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
         }
         setPermStatus((p) => ({ ...p, mic: true }))
         streamRef.current = stream
-        startRecordingTurn(stream)
 
         const ctx = new AudioContext()
         audioCtxRef.current = ctx
         const src = ctx.createMediaStreamSource(stream)
 
+        // Band-pass filter (85Hz - 3800Hz) for clean speech-only VAD energy analysis
         const highPass = ctx.createBiquadFilter()
         highPass.type = 'highpass'
         highPass.frequency.value = 85
@@ -343,31 +363,92 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
         highPass.connect(lowPass)
         lowPass.connect(analyser)
 
+        // Capture clean 16 kHz mono PCM from raw mic into pre-roll ring buffer / active utterance
+        const processor = ctx.createScriptProcessor(2048, 1, 1)
+        const silentGain = ctx.createGain()
+        silentGain.gain.value = 0
+        src.connect(processor)
+        processor.connect(silentGain)
+        silentGain.connect(ctx.destination)
+        processorRef.current = processor
+
+        processor.onaudioprocess = (ev) => {
+          if (cancelled) return
+          const pcm16 = downsampleFloat32To16k(ev.inputBuffer.getChannelData(0), ctx.sampleRate)
+          if (pcm16.length === 0) return
+
+          if (capturingSpeech) {
+            activeChunks.push(pcm16)
+            activeSamples += pcm16.length
+            if (activeSamples >= MAX_UTTERANCE_SAMPLES) {
+              vad.reset()
+              flushUtterance()
+            }
+          } else {
+            preRollChunks.push(pcm16)
+            preRollSamples += pcm16.length
+            while (preRollSamples > PRE_ROLL_SAMPLES && preRollChunks.length > 1) {
+              const removed = preRollChunks.shift()!
+              preRollSamples -= removed.length
+            }
+          }
+        }
+
         const bins = new Uint8Array(analyser.frequencyBinCount)
 
         const tick = () => {
           if (cancelled) return
+          const now = performance.now()
           analyser.getByteFrequencyData(bins)
           const { rms, speechBandRatio } = analyzeFrequencyBins(bins, ctx.sampleRate, analyser.fftSize)
-          const out = vad.processFrame(rms, speechBandRatio, performance.now())
 
-          setAmp(Math.min(1, out.rms * 10))
-          if (out.startedNow) {
-            sawRealSpeech = true
-            ttsAudioRef.current?.pause()
+          // While DOIT itself is speaking (Bulbul v3), guard against self-echo triggering false interrupts!
+          const ttsActive = now < ttsPlayingUntilRef.current
+          if (ttsActive && !capturingSpeech) {
+            setAmp(Math.min(1, rms * 4))
+            // Allow deliberate user barge-in ONLY on sustained loud close-mic speech
+            const bargeThreshold = Math.max(0.12, vad.getNoiseFloor() * 4.5)
+            if (rms >= bargeThreshold && speechBandRatio >= 0.45) {
+              if (bargeInSince === 0) bargeInSince = now
+              if (now - bargeInSince >= 260) {
+                bargeInSince = 0
+                ttsAudioRef.current?.pause()
+                ttsAudioRef.current = null
+                ttsPlayingUntilRef.current = 0
+                // Immediately begin capturing the user's interruption with pre-roll intact!
+                capturingSpeech = true
+                activeChunks = [...preRollChunks]
+                activeSamples = preRollSamples
+                speechPeakRms = rms
+                setIsSpeaking(true)
+                window.DOIT?.setSpeakingState?.(true)
+              }
+            } else {
+              bargeInSince = 0
+            }
+            rafRef.current = requestAnimationFrame(tick)
+            return
+          }
+
+          bargeInSince = 0
+          const out = vad.processFrame(rms, speechBandRatio, now)
+          setAmp(Math.min(1, out.rms * 9))
+
+          if (capturingSpeech && out.rms > speechPeakRms) {
+            speechPeakRms = out.rms
+          }
+
+          if (out.startedNow && !inFlightStt) {
+            capturingSpeech = true
+            activeChunks = [...preRollChunks]
+            activeSamples = preRollSamples
+            speechPeakRms = out.rms
             setIsSpeaking(true)
             window.DOIT?.setSpeakingState?.(true)
-          } else if (out.endedNow && sawRealSpeech) {
-            setIsSpeaking(false)
-            window.DOIT?.setSpeakingState?.(false)
-            if (recorderRef.current && recorderRef.current.state === 'recording') {
-              try {
-                recorderRef.current.stop()
-              } catch {
-                // ignore
-              }
-            }
+          } else if (out.endedNow && capturingSpeech) {
+            flushUtterance()
           }
+
           rafRef.current = requestAnimationFrame(tick)
         }
         tick()
@@ -379,14 +460,13 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
 
     return () => {
       cancelled = true
-      if (recorderRef.current && recorderRef.current.state === 'recording') {
-        try {
-          recorderRef.current.stop()
-        } catch {
-          // ignore
-        }
-      }
       if (rafRef.current) cancelAnimationFrame(rafRef.current)
+      try {
+        processorRef.current?.disconnect()
+      } catch {
+        // ignore
+      }
+      processorRef.current = null
       streamRef.current?.getTracks().forEach((t) => t.stop())
       streamRef.current = null
       audioCtxRef.current?.close().catch(() => {})

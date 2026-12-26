@@ -91,7 +91,7 @@ export class DoitRuntime {
           this.setCompanion('idle', 'Blocked')
         } else if (task.status === 'COMPLETED' || task.status === 'CANCELLED' || task.status === 'PLANNED') {
           this.lastError = null
-          this.setCompanion('idle', 'Ready')
+          this.setCompanion(this.micActive ? 'listening' : 'idle', this.micActive ? 'Listening…' : 'Ready')
         }
         this.emitSnapshot()
       },
@@ -296,8 +296,8 @@ export class DoitRuntime {
     }
 
     // 4. Fast FIFO task queue so rapid voice/typed commands are never dropped
+    // Keep micActive intact during continuous voice sessions so the user can keep talking smoothly!
     this.taskQueue.push({ text: clean, source })
-    this.micActive = false
     this.lastError = null
     if (!this.queueRunning) {
       this.drainTaskQueue().catch(() => {})
@@ -445,12 +445,21 @@ export class DoitRuntime {
         )
         this.memory.remember('workflow', next.text.slice(0, 48), `[${this.mode}] Planned ${task.steps.length} step(s)`)
         this.emitSnapshot()
-        await this.taskEngine.runTask(task)
+        const finished = await this.taskEngine.runTask(task)
+        if (next.source === 'voice' && finished.status === 'COMPLETED') {
+          const quickSpoken =
+            finished.steps.length === 1 && finished.steps[0].tool === 'win_open_app'
+              ? `Opened ${String(finished.steps[0].args.appName || 'the app')}.`
+              : finished.spokenSummary || ''
+          if (quickSpoken) {
+            void this.speakReply(quickSpoken)
+          }
+        }
       }
     } finally {
       this.queueRunning = false
-      if (!this.micActive && this.companionState !== 'error') {
-        this.setCompanion('idle', 'Ready')
+      if (this.companionState !== 'error') {
+        this.setCompanion(this.micActive ? 'listening' : 'idle', this.micActive ? 'Listening…' : 'Ready')
       }
     }
   }
@@ -472,7 +481,7 @@ export class DoitRuntime {
         void this.submitIntent(res.transcript, 'voice')
         return { transcript: res.transcript, live: true }
       }
-      this.setCompanion('idle', 'Ready')
+      this.setCompanion(this.micActive ? 'listening' : 'idle', this.micActive ? 'Listening…' : 'Ready')
       return { transcript: '', live: true }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)

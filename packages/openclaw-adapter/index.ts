@@ -4,6 +4,7 @@
 import { PolicyEngine } from '../policy-engine'
 import { SarvamProvider } from '../sarvam-provider'
 import { selectExecutionRoute } from '../tool-router'
+import { resolveAllowedAppName } from '../freefall-adapter/winDesktop'
 import type { ExecutionMode, TaskRecord, TaskStep } from '../shared/types'
 
 export async function planResponsibility(
@@ -264,13 +265,21 @@ function buildDeterministicSteps(intent: string): Array<{
     ]
   }
 
-  // Real "open <app> and type <text>" workflow
-  const openAndType = intent.match(
-    /(?:open|launch|start)\s+(notepad|calculator|calc|paint|mspaint|chrome|edge|explorer|file explorer|vscode|vs code|code|terminal|cmd|powershell)(?:\s+(?:and|then)\s+(?:type|write)\s+(.+))?$/i
-  )
-  if (openAndType) {
-    const appName = openAndType[1].trim()
-    const textToType = openAndType[2]?.trim().replace(/^["']|["']$/g, '')
+  // Clean trailing punctuation (?, !, .) so natural speech like "Hey, can you open my Chrome?" matches cleanly!
+  const cleanedIntent = intent.trim().replace(/[?!.]+$/g, '').trim()
+
+  // Real "open/launch/start/switch to (my|the)? <app> [and type <text>]" workflow (English + Hindi/Hinglish)
+  const isAppLaunchVerb =
+    /\b(open|launch|start|run|switch\s+to|bring\s+up|focus|kholo|khol\s+do|chalu\s+karo|on\s+karo)\b/i.test(
+      cleanedIntent
+    )
+  const detectedApp = isAppLaunchVerb ? resolveAllowedAppName(cleanedIntent) : null
+  if (detectedApp) {
+    const typeAfter = cleanedIntent.match(/\b(?:and|then)\s+(?:type|write)\s+(.+)$/i)
+    const complexAfter =
+      !typeAfter &&
+      /\b(?:and|then)\s+(?!please\b|for\s+me\b|now\b|fast\b|quickly\b).{4,}/i.test(cleanedIntent)
+
     const steps: Array<{
       title: string
       description: string
@@ -280,22 +289,31 @@ function buildDeterministicSteps(intent: string): Array<{
       args?: Record<string, unknown>
     }> = [
       {
-        title: `Open ${appName}`,
-        description: `Launch ${appName} on Windows.`,
+        title: `Open ${detectedApp}`,
+        description: `Launch and focus ${detectedApp} on Windows.`,
         forceRoute: 'os-accessibility',
         forceTool: 'win_open_app',
         usesDesktopControl: true,
-        args: { appName }
+        args: { appName: detectedApp }
       }
     ]
-    if (textToType) {
+    if (typeAfter) {
+      const textToType = typeAfter[1].trim().replace(/^["']|["']$/g, '')
       steps.push({
         title: `Type "${textToType.slice(0, 32)}"`,
-        description: `Type text into ${appName}.`,
+        description: `Type text into ${detectedApp}.`,
         forceRoute: 'os-accessibility',
         forceTool: 'win_type_text',
         usesDesktopControl: true,
         args: { text: textToType, delayBeforeMs: 1100 }
+      })
+    } else if (complexAfter) {
+      steps.push({
+        title: `Execute: "${cleanedIntent.slice(0, 30)}"`,
+        description: `Use DOIT Brain visual control after opening ${detectedApp}: ${cleanedIntent}`,
+        forceRoute: 'freefall-vision',
+        forceTool: 'vision_loop',
+        usesDesktopControl: true
       })
     }
     return steps

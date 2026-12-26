@@ -23,7 +23,7 @@ export interface ForegroundWindowInfo {
   processName: string
 }
 
-const APP_ALLOWLIST: Record<string, string> = {
+export const APP_ALLOWLIST: Record<string, string> = {
   notepad: 'notepad.exe',
   calc: 'calc.exe',
   calculator: 'calc.exe',
@@ -36,13 +36,16 @@ const APP_ALLOWLIST: Record<string, string> = {
   'google chrome': 'chrome',
   edge: 'msedge',
   'microsoft edge': 'msedge',
-  browser: 'msedge',
+  browser: 'chrome',
   vscode: 'code',
   'vs code': 'code',
+  'visual studio code': 'code',
   code: 'code',
   terminal: 'wt.exe',
+  'windows terminal': 'wt.exe',
   powershell: 'powershell.exe',
   cmd: 'cmd.exe',
+  'command prompt': 'cmd.exe',
   settings: 'ms-settings:',
   word: 'winword',
   excel: 'excel',
@@ -69,6 +72,21 @@ const APP_ALLOWLIST: Record<string, string> = {
   snipping: 'ms-screenclip:'
 }
 
+/**
+ * Find a known Windows allowlisted app name inside natural text (longest match first).
+ */
+export function resolveAllowedAppName(text: string): string | null {
+  const lower = text.toLowerCase()
+  const keys = Object.keys(APP_ALLOWLIST).sort((a, b) => b.length - a.length)
+  for (const key of keys) {
+    const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    if (new RegExp(`\\b${escaped}\\b`, 'i').test(lower)) {
+      return key
+    }
+  }
+  return null
+}
+
 let mouseButtonHeld = false
 
 const WORKER_SCRIPT = `
@@ -89,6 +107,10 @@ public class DoitNative {
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int count);
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out DOIT_RECT lpRect);
   [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
   [DllImport("user32.dll")] public static extern bool GetCursorPos(out DOIT_POINT lpPoint);
@@ -146,7 +168,68 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         $out.summary = 'Opened Windows Start menu.'
       }
       'open_app' {
-        Start-Process ([string]$req.target)
+        $target = [string]$req.target
+        $procGuess = ($target -replace '\\.exe$', '' -replace ':$', '').ToLower()
+        $focusByProc = {
+          param($pName)
+          if (-not $pName -or $pName -match '^ms-') { return $false }
+          $procs = @(Get-Process -Name $pName -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero })
+          if ($procs.Count -gt 0) {
+            $h = $procs[0].MainWindowHandle
+            if ([DoitNative]::IsIconic($h)) { [DoitNative]::ShowWindow($h, 9) | Out-Null }
+            else { [DoitNative]::ShowWindow($h, 5) | Out-Null }
+            [DoitNative]::BringWindowToTop($h) | Out-Null
+            [DoitNative]::SetForegroundWindow($h) | Out-Null
+            $ws.AppActivate($procs[0].Id) | Out-Null
+            return $true
+          }
+          return $false
+        }
+
+        # If Chrome/Edge/Spotify/Discord/VS Code is already running (even minimized), restore & bring to front immediately!
+        $alreadyFocused = $false
+        if ($procGuess -in @('chrome', 'msedge', 'brave', 'firefox', 'code', 'spotify', 'discord', 'slack', 'teams', 'outlook', 'whatsapp', 'vlc')) {
+          $alreadyFocused = & $focusByProc $procGuess
+        }
+
+        if (-not $alreadyFocused) {
+          $resolved = $target
+          $pf = [Environment]::GetFolderPath('ProgramFiles')
+          $pf86 = [Environment]::GetFolderPath('ProgramFilesX86')
+          $localApp = [Environment]::GetFolderPath('LocalApplicationData')
+          if ($target -eq 'chrome') {
+            $candidates = @(
+              (Join-Path $pf 'Google\\Chrome\\Application\\chrome.exe'),
+              (Join-Path $pf86 'Google\\Chrome\\Application\\chrome.exe'),
+              (Join-Path $localApp 'Google\\Chrome\\Application\\chrome.exe')
+            )
+            foreach ($c in $candidates) { if ($c -and (Test-Path $c)) { $resolved = $c; break } }
+          } elseif ($target -eq 'msedge') {
+            $candidates = @(
+              (Join-Path $pf86 'Microsoft\\Edge\\Application\\msedge.exe'),
+              (Join-Path $pf 'Microsoft\\Edge\\Application\\msedge.exe')
+            )
+            foreach ($c in $candidates) { if ($c -and (Test-Path $c)) { $resolved = $c; break } }
+          } elseif ($target -eq 'brave') {
+            $candidates = @(
+              (Join-Path $pf 'BraveSoftware\\Brave-Browser\\Application\\brave.exe'),
+              (Join-Path $localApp 'BraveSoftware\\Brave-Browser\\Application\\brave.exe')
+            )
+            foreach ($c in $candidates) { if ($c -and (Test-Path $c)) { $resolved = $c; break } }
+          } elseif ($target -eq 'firefox') {
+            $candidates = @(
+              (Join-Path $pf 'Mozilla Firefox\\firefox.exe'),
+              (Join-Path $pf86 'Mozilla Firefox\\firefox.exe')
+            )
+            foreach ($c in $candidates) { if ($c -and (Test-Path $c)) { $resolved = $c; break } }
+          }
+          Start-Process $resolved
+          # Wait briefly (up to 900ms) for the window to appear and force it into the foreground
+          for ($w = 0; $w -lt 9; $w++) {
+            Start-Sleep -Milliseconds 100
+            if (& $focusByProc $procGuess) { break }
+          }
+        }
         $out.summary = "Opened $($req.label)."
       }
       'open_url' {

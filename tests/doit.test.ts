@@ -28,6 +28,7 @@ import {
 } from '../packages/vision-agent/index.ts'
 import { matchInstantCommand, resetLastInstantCommand } from '../packages/command-grammar/index.ts'
 import { AdaptiveVad } from '../src/renderer/src/lib/voiceVad.ts'
+import { downsampleFloat32To16k, encodePcm16ToWavBytes } from '../src/renderer/src/lib/wavEncoder.ts'
 
 describe('DOIT Autonomous Personal Execution OS', () => {
   it('enforces policy guardrails for credentials, destructive actions, and prompt injection', () => {
@@ -582,5 +583,32 @@ describe('DOIT Autonomous Personal Execution OS', () => {
     assert.deepEqual(res5.failedOverFrom, ['Azure'])
 
     resetVisionFailoverState()
+  })
+
+  it('routes natural spoken app requests ("Hey, can you open my Chrome?") to real win_open_app and encodes valid 16kHz WAV', async () => {
+    const sarvam = new SarvamProvider({ apiKey: '' })
+    const policy = new PolicyEngine()
+
+    const chromeVoice = await planResponsibility('Hey, can you open my Chrome?', 'en-IN', 'voice', sarvam, policy, 'drive')
+    assert.equal(chromeVoice.steps[0].tool, 'win_open_app')
+    assert.equal(chromeVoice.steps[0].args.appName, 'chrome')
+
+    const hinglishChrome = await planResponsibility('mera google chrome khol do', 'hi-IN', 'voice', sarvam, policy, 'drive')
+    assert.equal(hinglishChrome.steps[0].tool, 'win_open_app')
+    assert.equal(hinglishChrome.steps[0].args.appName, 'google chrome')
+
+    const combo = await planResponsibility('open chrome and go to github', 'en-IN', 'voice', sarvam, policy, 'drive')
+    assert.equal(combo.steps[0].tool, 'win_open_app')
+    assert.equal(combo.steps[1].tool, 'vision_loop')
+
+    // Verify 48kHz -> 16kHz PCM downsample & RIFF/WAVE header encoding for Saaras v4
+    const fake48k = new Float32Array(4800) // 100ms at 48 kHz
+    for (let i = 0; i < fake48k.length; i++) fake48k[i] = Math.sin((2 * Math.PI * 440 * i) / 48000) * 0.5
+    const pcm16 = downsampleFloat32To16k(fake48k, 48000)
+    assert.equal(pcm16.length, 1600) // exact 100ms at 16 kHz
+    const wav = encodePcm16ToWavBytes([pcm16], 16000)
+    assert.equal(wav.length, 44 + 1600 * 2)
+    assert.equal(String.fromCharCode(wav[0], wav[1], wav[2], wav[3]), 'RIFF')
+    assert.equal(String.fromCharCode(wav[8], wav[9], wav[10], wav[11]), 'WAVE')
   })
 })

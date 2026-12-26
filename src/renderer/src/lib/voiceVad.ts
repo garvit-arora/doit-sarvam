@@ -16,11 +16,11 @@ export interface VadConfig {
 }
 
 export const DEFAULT_VAD_CONFIG: VadConfig = {
-  startSnrRatio: 1.9,
-  stopSnrRatio: 1.35,
-  minEnergyFloor: 0.009,
-  minSpeechMs: 120,
-  endSilenceMs: 480
+  startSnrRatio: 2.45,
+  stopSnrRatio: 1.45,
+  minEnergyFloor: 0.016,
+  minSpeechMs: 160,
+  endSilenceMs: 720
 }
 
 export interface VadStepOutput {
@@ -73,8 +73,8 @@ export class AdaptiveVad {
     const startThreshold = floor * this.config.startSnrRatio
     const stopThreshold = floor * this.config.stopSnrRatio
 
-    // Require modest vocal-band concentration to reject pure sub-bass thuds while catching real laptop mics
-    const isVoiceShaped = speechBandRatio >= 0.28
+    // Require genuine vocal-band concentration (300Hz-3400Hz) so fans, clicks, and room hiss never trigger false clips
+    const isVoiceShaped = speechBandRatio >= 0.35
     const aboveStart = rms >= startThreshold && isVoiceShaped
     const aboveStop = rms >= stopThreshold && (isVoiceShaped || rms >= startThreshold)
 
