@@ -431,7 +431,7 @@ describe('DOIT Autonomous Personal Execution OS', () => {
       nowFn: () => fakeNow
     })
     assert.equal(res1.provider, 'groq')
-    assert.equal(res1.model, 'meta-llama/llama-4-scout-17b-16e-instruct')
+    assert.equal(res1.model, 'qwen/qwen3.8-27b')
     assert.deepEqual(res1.failedOverFrom, ['Gemini'])
     assert.equal(calledUrls.length, 2)
     assert.ok(getActiveVisionProviderLabel(env, fakeNow).includes('Groq'))
@@ -493,7 +493,7 @@ describe('DOIT Autonomous Personal Execution OS', () => {
     assert.equal(calledUrls.filter((u) => u.includes('api.groq.com')).length, 1)
     assert.equal(openRouterModelsTried.length, 2)
     assert.equal(openRouterModelsTried[0], 'google/gemma-4-26b-a4b-it:free')
-    assert.equal(openRouterModelsTried[1], 'google/gemma-4-31b-it:free')
+    assert.equal(openRouterModelsTried[1], 'particle-ai/particle-1:free')
 
     // 5. After Gemini's 60s cooldown expires, DOIT automatically recovers back to Gemini!
     calledUrls.length = 0

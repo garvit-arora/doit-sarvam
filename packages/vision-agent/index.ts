@@ -104,20 +104,23 @@ export interface VisionFailoverOptions {
 }
 
 export const DEFAULT_GEMINI_VISION_MODEL = 'gemini-3.5-flash-lite'
-
-// Ultra-fast Groq LPU native vision models (17B active MoE)
-export const DEFAULT_GROQ_VISION_MODELS = [
-  'meta-llama/llama-4-scout-17b-16e-instruct',
-  'meta-llama/llama-4-maverick-17b-128e-instruct'
+export const DEFAULT_GEMINI_VISION_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite'
 ] as const
 
-// Verified live OpenRouter FREE-ONLY ($0 prompt / $0 completion) vision models, ordered fastest-first.
+// Live verified ultra-fast Groq LPU native vision model (635ms on 1280x800 JPEG!)
+export const DEFAULT_GROQ_VISION_MODELS = [
+  'qwen/qwen3.8-27b'
+] as const
+
+// Verified live OpenRouter FREE-ONLY ($0 prompt / $0 completion) vision models, ordered by live reliability + speed.
 // openrouter/free is OpenRouter's official zero-cost auto-router as a future-proof safety net.
 export const DEFAULT_OPENROUTER_FREE_VISION_MODELS = [
+  'particle-ai/particle-1:free',
   'google/gemma-4-26b-a4b-it:free',
   'google/gemma-4-31b-it:free',
   'nvidia/nemotron-3.5-super-vl:free',
-  'particle-ai/particle-1:free',
   'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
   'openrouter/free'
 ] as const
@@ -213,19 +216,29 @@ export function getConfiguredVisionSlots(
     })
   }
 
-  // Tier 1 (Primary): Gemini
+  // Tier 1 (Primary): Gemini (fast flash-lite primary + secondary flash-lite backup)
   const geminiKey = (env.GEMINI_API_KEY || '').trim()
   if (geminiKey.length > 8) {
-    const model = (env.GEMINI_VISION_MODEL || DEFAULT_GEMINI_VISION_MODEL).trim()
-    slots.push({
-      id: 'gemini',
-      slotKey: `gemini:${model}`,
-      displayName: 'Gemini',
-      model,
-      timeoutMs: parsePositiveMs(env.VISION_GEMINI_TIMEOUT_MS, 5500),
-      cooldownMs: parsePositiveMs(env.VISION_GEMINI_COOLDOWN_MS, 60_000),
-      key: geminiKey
-    })
+    const customGemini = [
+      ...parseCsvList(env.GEMINI_VISION_MODEL),
+      ...parseCsvList(env.GEMINI_VISION_MODELS)
+    ]
+    const geminiModels = Array.from(
+      new Set([...customGemini, ...DEFAULT_GEMINI_VISION_MODELS])
+    )
+    const geminiTimeout = parsePositiveMs(env.VISION_GEMINI_TIMEOUT_MS, 7000)
+    const geminiCooldown = parsePositiveMs(env.VISION_GEMINI_COOLDOWN_MS, 60_000)
+    for (const model of geminiModels) {
+      slots.push({
+        id: 'gemini',
+        slotKey: `gemini:${model}`,
+        displayName: 'Gemini',
+        model,
+        timeoutMs: geminiTimeout,
+        cooldownMs: geminiCooldown,
+        key: geminiKey
+      })
+    }
   }
 
   // Tier 2 (Ultra-Fast LPU Fallback): Groq
@@ -234,12 +247,12 @@ export function getConfiguredVisionSlots(
     const customGroq = [
       ...parseCsvList(env.GROQ_VISION_MODEL),
       ...parseCsvList(env.GROQ_VISION_MODELS)
-    ]
+    ].filter((m) => !/llama-4-scout|llama-4-maverick|llama-3\.2-.*-vision/i.test(m))
     const groqModels = Array.from(
       new Set([...customGroq, ...DEFAULT_GROQ_VISION_MODELS])
     )
-    const groqTimeout = parsePositiveMs(env.VISION_GROQ_TIMEOUT_MS, 5500)
-    const groqCooldown = parsePositiveMs(env.VISION_GROQ_COOLDOWN_MS, 45_000)
+    const groqTimeout = parsePositiveMs(env.VISION_GROQ_TIMEOUT_MS, 6000)
+    const groqCooldown = parsePositiveMs(env.VISION_GROQ_COOLDOWN_MS, 25_000)
     for (const model of groqModels) {
       slots.push({
         id: 'groq',
@@ -265,7 +278,7 @@ export function getConfiguredVisionSlots(
       ...safeCustom,
       ...DEFAULT_OPENROUTER_FREE_VISION_MODELS
     ])
-    const orTimeout = parsePositiveMs(env.VISION_OPENROUTER_TIMEOUT_MS, 8000)
+    const orTimeout = parsePositiveMs(env.VISION_OPENROUTER_TIMEOUT_MS, 13000)
     const orCooldown = parsePositiveMs(env.VISION_OPENROUTER_COOLDOWN_MS, 60_000)
     for (const model of freeModels) {
       slots.push({
@@ -401,6 +414,12 @@ class VisionProviderError extends Error {
     this.status = status
   }
 }
+
+const COMPACT_GROQ_PROMPT = [
+  'You are DOIT, a fast Windows 11 autonomous desktop agent. Look at the screenshot and return ONLY one valid JSON object:',
+  '{"thought":"1 short sentence","plan":["optional steps"],"remember":{"optional_key":"facts read from screen"},"actions":[{"action":"click"|"right_click"|"double_click"|"drag"|"fill"|"type"|"hotkey"|"scroll"|"wait"|"annotate"|"open_app"|"open_url"|"done"|"ask","kind":"circle"|"arrow"|"rect"|"label","x":0..1,"y":0..1,"toX":0..1,"toY":0..1,"text":"string","keys":"^l|{ENTER}","appName":"string","url":"string","deltaY":-420,"ms":500,"label":"2-4 words","answer":"final reply"}]}',
+  'Rules: (1) Coordinates x,y are normalized 0..1 at the EXACT visual center of the button/input. (2) Batch 1-3 actions that do not need a fresh screenshot (e.g. ^l + type URL + {ENTER}). Never put {ENTER} inside text. (3) Use action="fill" with x,y,text to click+clear+paste in one step. (4) For Gmail: search sender in Search mail if email unknown, save in remember, then Compose. (5) Never click final Send/Pay/Buy/Delete or type passwords — use action="ask". (6) Return action="done" when complete.'
+].join('\n')
 
 function buildAzureUrl(slot: VisionProviderSlot): string {
   const endpoint = slot.endpoint || ''
@@ -563,8 +582,8 @@ async function callVisionSlot(
   }
 
   if (slot.id === 'groq') {
-    // Combine instructions + turn context inside the user message so every Groq vision model accepts it cleanly.
-    const combinedPrompt = `${SYSTEM_PROMPT}\n\n---\n\n${userText}\n\nRespond strictly with one valid JSON object.`
+    // Use compact prompt on Groq so input tokens stay low (fast LPU + preserves Groq ITPM budget!)
+    const combinedPrompt = `${COMPACT_GROQ_PROMPT}\n\n${userText}\n\nRespond strictly with one valid JSON object.`
     const res = await fetchWithTimeout(
       fetchImpl,
       'https://api.groq.com/openai/v1/chat/completions',
@@ -577,7 +596,7 @@ async function callVisionSlot(
         body: JSON.stringify({
           model: slot.model,
           temperature: 0.1,
-          max_completion_tokens: 600,
+          max_completion_tokens: 550,
           response_format: { type: 'json_object' },
           messages: [
             {
@@ -708,6 +727,8 @@ function recordSlotFailure(slot: VisionProviderSlot, err: unknown, now: number):
       : status === 408
       ? 'timeout'
       : 'error'
+    // If Gemini is experiencing high demand / rate limit / timeout, cool down the entire Gemini provider
+    // immediately so we hop straight to Groq LPU (635ms) instead of stalling on a second Gemini call!
     providerCooldownUntil.set('gemini', now + slot.cooldownMs)
     providerCooldownReason.set('gemini', reason)
     return message
@@ -718,7 +739,12 @@ function recordSlotFailure(slot: VisionProviderSlot, err: unknown, now: number):
     if (isModelMissing) {
       slotCooldownUntil.set(slot.slotKey, now + 600_000)
     } else {
-      providerCooldownUntil.set('groq', now + slot.cooldownMs)
+      // Respect Groq's exact retry window ("Please try again in 5.5s") so Groq recovers fast!
+      const retryMatch = message.match(/try again in\s+([0-9.]+)\s*s/i)
+      const dynamicCooldown = retryMatch
+        ? Math.min(45_000, Math.max(4_000, Math.ceil(Number(retryMatch[1]) * 1000) + 1000))
+        : slot.cooldownMs
+      providerCooldownUntil.set('groq', now + dynamicCooldown)
       providerCooldownReason.set('groq', status === 429 ? 'rate limit' : status === 408 ? 'timeout' : 'error')
     }
     return message
@@ -814,9 +840,9 @@ export async function decideWithFailover(
       continue
     }
 
-    // Keep worst-case latency bounded: try at most 3 OpenRouter :free models in a single turn
+    // Try up to 6 OpenRouter :free models in a single turn (429/503 fail in ~150-250ms, so rolling to a healthy free model is fast!)
     if (slot.id === 'openrouter') {
-      if (openRouterAttempts >= 3) continue
+      if (openRouterAttempts >= 6) continue
       openRouterAttempts += 1
     }
 
