@@ -1,4 +1,4 @@
-import { describe, it } from 'node:test'
+import { after, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { PolicyEngine } from '../packages/policy-engine/index.ts'
 import { selectExecutionRoute } from '../packages/tool-router/index.ts'
@@ -15,6 +15,7 @@ import {
 } from '../packages/freefall-adapter/coordinates.ts'
 import {
   normalizeHotkey,
+  shutdownWinWorker,
   splitTextAndControlKeys
 } from '../packages/freefall-adapter/winDesktop.ts'
 import {
@@ -31,6 +32,7 @@ import { AdaptiveVad } from '../src/renderer/src/lib/voiceVad.ts'
 import { downsampleFloat32To16k, encodePcm16ToWavBytes } from '../src/renderer/src/lib/wavEncoder.ts'
 
 describe('DOIT Autonomous Personal Execution OS', () => {
+  after(() => shutdownWinWorker())
   it('enforces policy guardrails for credentials, destructive actions, and prompt injection', () => {
     const policy = new PolicyEngine()
 

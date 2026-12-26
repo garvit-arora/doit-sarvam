@@ -73,14 +73,22 @@ export const APP_ALLOWLIST: Record<string, string> = {
 }
 
 /**
- * Find a known Windows allowlisted app name inside natural text (longest match first).
+ * Find an explicitly requested Windows allowlisted app next to a launch verb
+ * (e.g. "open my Chrome", "launch vs code", "mera chrome khol do") without false-matching
+ * generic nouns like "calendar" or "code" in unrelated sentences.
  */
 export function resolveAllowedAppName(text: string): string | null {
-  const lower = text.toLowerCase()
+  const lower = text.toLowerCase().replace(/[?!.,]+$/g, '').trim()
   const keys = Object.keys(APP_ALLOWLIST).sort((a, b) => b.length - a.length)
   for (const key of keys) {
     const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    if (new RegExp(`\\b${escaped}\\b`, 'i').test(lower)) {
+    // Match "<verb> [my|the|up] <app>" OR "<app> <hindi-open-verb>"
+    const enRe = new RegExp(
+      `\\b(?:open|launch|start|run|switch\\s+to|bring\\s+up|focus)\\s+(?:up\\s+)?(?:my\\s+|the\\s+)?${escaped}\\b`,
+      'i'
+    )
+    const hiRe = new RegExp(`\\b${escaped}\\s+(?:kholo|khol\\s+do|chalu\\s+karo|on\\s+karo)\\b`, 'i')
+    if (enRe.test(lower) || hiRe.test(lower)) {
       return key
     }
   }

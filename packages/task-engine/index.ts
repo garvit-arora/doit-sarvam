@@ -557,11 +557,10 @@ export class TaskEngine {
       })
     } else {
       // Never fake "Verified Launch Chrome" for real desktop/browser actions!
-      // 1. If the LLM planned an app launch step (e.g. "Launch Chrome"), actually open & focus the app!
-      const fallbackApp =
-        /\b(open|launch|start|focus|switch|run|kholo)\b/i.test(`${step.title} ${step.description}`)
-          ? resolveAllowedAppName(`${step.title} ${step.description}`)
-          : null
+      // 1. In live desktop runtime (prefs present), if the LLM planned an app launch step (e.g. "Launch Chrome"), actually open & focus it!
+      const fallbackApp = prefs
+        ? resolveAllowedAppName(`${step.title} ${step.description}`)
+        : null
       if (fallbackApp) {
         const res = await openAllowedApp(fallbackApp)
         step.evidence = [verifyExternalIdentifier('confirmation', 'win_open_app', res.summary)]
