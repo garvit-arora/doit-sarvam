@@ -151,13 +151,14 @@ export const CursorOverlay: React.FC<CursorOverlayProps> = ({ snapshot }) => {
           style={{
             left: `${target.x * 100}%`,
             top: `${target.y * 100}%`,
-            transition: 'left 340ms cubic-bezier(0.22, 1, 0.36, 1), top 340ms cubic-bezier(0.22, 1, 0.36, 1)'
+            willChange: 'left, top',
+            transition: 'left 260ms cubic-bezier(0.16, 1, 0.3, 1), top 260ms cubic-bezier(0.16, 1, 0.3, 1)'
           }}
         >
-          {/* Soft blue cloud puff + dark arrow cursor + click ripple */}
+          {/* Smooth breathing blue halo + crisp dark arrow cursor */}
           <div className="relative -translate-x-[6px] -translate-y-[4px]">
             <span
-              className="absolute -inset-3 rounded-full animate-ping pointer-events-none"
+              className="absolute -inset-3 rounded-full cursor-breathe pointer-events-none"
               style={{ backgroundColor: 'rgba(56, 189, 248, 0.28)' }}
             />
             <span

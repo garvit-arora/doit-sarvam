@@ -334,13 +334,16 @@ export class DoitRuntime {
         const next = this.taskQueue.shift()!
         const lower = next.text.toLowerCase().trim()
 
-        // 1. Friendly greetings & small-talk ("hello", "hi", "hey", "namaste", "kaise ho", "who are you")
-        // Speak hello back naturally via Bulbul TTS and stay ready for tasks — NEVER pop up a nagging chat box!
-        const isGreeting =
-          /^(hi+|hello+|hey+|hii+|heyy+|yo+|namaste|namaskar|hola|good\s+(morning|afternoon|evening)|sup|what'?s\s+up|kaise\s+ho|kya\s+haal(\s+hai)?|how\s+are\s+you|who\s+are\s+you|what\s+can\s+you\s+do)[!?. ]*$/i.test(
+        // 1. Fast greeting / small-talk check ("hi", "hi there", "hello doit", "hey bro", "can you hear me", "thanks", etc.)
+        const isFastChat =
+          /^(hi+|hello+|hey+|hii+|heyy+|yo+|namaste|namaskar|hola|sup|good\s+(morning|afternoon|evening)|what'?s\s+up|kaise\s+ho|kya\s+haal|how\s+are\s+you|who\s+are\s+you|what\s+can\s+you\s+do|can\s+you\s+hear\s+me|are\s+you\s+there|thank(s|\s+you)|ok(ay)?|cool|nice|great|awesome|bye|goodbye)\b/i.test(
+            lower
+          ) &&
+          !/\b(open|launch|click|play|search|type|write|mail|email|gmail|apply|jobs|linkedin|resume|form|scroll|tab|screen|show\s+me|circle|point|notepad|chrome|youtube)\b/i.test(
             lower
           )
-        if (isGreeting) {
+
+        if (isFastChat) {
           let reply = 'Hey! I am DOIT. Tell me what work I can get done for you!'
           if (this.sarvam.getConnectionState() === 'connected') {
             try {
@@ -356,65 +359,78 @@ export class DoitRuntime {
               // keep friendly fallback
             }
           }
-          this.setCompanion('processing', reply.slice(0, 42))
+          this.setCompanion('speaking', reply.slice(0, 44))
           void this.speakReply(reply)
           continue
         }
 
-        const isAction =
-          /\b(start\s*menu|open\s+|launch\s+|start\s+|play\s+|click\s+|press\s+|scroll\s+|fill\s+|type\s+|write\s+|mail\s+|email\s+|gmail|search\s+|google\s+|youtube|assignment|deadline|organize|sort|screenshot|observe\s+screen|capture\s+screen|screen\s+dekho|on\s+my\s+screen|analyze\s+screen|analyse\s+screen|first\s+video|second\s+video)\b/.test(
+        const isExplicitDesktopAction =
+          /\b(start\s*menu|open\s+|launch\s+|start\s+|play\s+|click\s+|press\s+|scroll\s+|fill\s+|type\s+|write\s+|draft\s+|mail\s+|email\s+|gmail|search\s+|google\s+|youtube|apply\s+(?:to|for)|jobs?|linkedin|resume|cv|recruiter|assignment|deadline|organize|sort|screenshot|observe\s+screen|capture\s+screen|screen\s+dekho|on\s+my\s+screen|analyze\s+screen|analyse\s+screen|first\s+video|second\s+video|show\s+me\s+where|point\s+to|circle\s+|highlight\s+|notepad|chrome|tab|window|folder|file)\b/.test(
             lower
           )
-        const isQuestion =
-          !isAction &&
-          (lower.endsWith('?') ||
-            /\b(what|why|how|who|when|where|explain|tell me|define|summarize|compare|help|capital|meaning|difference|calculate|convert|kya|kyun|kaise|kaun|batao)\b/.test(
-              lower
-            ))
 
-        // 2. Knowledgeable fast Q&A via live Sarvam 105B + spoken Bulbul voice reply
-        if (isQuestion && this.sarvam.getConnectionState() === 'connected') {
+        // 2. Smart Brain Router (~165ms via Sarvam 105B): if NOT an explicit desktop action,
+        // decide intelligently whether this is conversation/Q&A vs a real desktop task — NEVER analyze screen on casual chat!
+        if (!isExplicitDesktopAction && this.sarvam.getConnectionState() === 'connected') {
           this.setCompanion('processing', 'Thinking…')
           try {
-            const ans = await this.sarvam.chat(
+            const routed = await this.sarvam.chat(
               [
-                { role: 'system', content: DOIT_SYSTEM_PROMPT },
+                {
+                  role: 'system',
+                  content:
+                    `${DOIT_SYSTEM_PROMPT} Decide whether the user wants a conversational/knowledge reply ("chat") or wants you to actually look at/control their Windows desktop ("desktop_action"). Return ONLY JSON: {"kind":"chat"|"desktop_action","reply":"concise natural spoken reply if chat, else empty string"}.`
+                },
                 { role: 'user', content: next.text }
               ],
-              { fast: true, maxTokens: 512, temperature: 0.3 }
+              { fast: true, maxTokens: 320, temperature: 0.25 }
             )
-            const now = new Date().toISOString()
-            const qTask = {
-              id: `ans_${Date.now().toString(36)}`,
-              intent: next.text,
-              mode: this.mode,
-              language: 'en-IN',
-              source: next.source,
-              status: 'COMPLETED' as const,
-              priority: 'normal' as const,
-              createdAt: now,
-              updatedAt: now,
-              steps: [],
-              spokenSummary: ans.content,
-              evidence: [
-                {
-                  kind: 'note' as const,
-                  label: ans.model,
-                  value: ans.content,
-                  verified: true,
-                  timestamp: now
+            const match = routed.content.match(/\{[\s\S]*\}/)
+            const parsed = match ? (JSON.parse(match[0]) as { kind?: string; reply?: string }) : null
+            if (!parsed || parsed.kind !== 'desktop_action') {
+              const replyText = (parsed?.reply || routed.content || '').trim()
+              if (replyText) {
+                const isQuestion =
+                  lower.endsWith('?') ||
+                  /\b(what|why|how|who|when|where|explain|tell me|define|summarize|compare|capital|meaning|difference|calculate|convert|kya|kyun|kaise|kaun|batao)\b/.test(
+                    lower
+                  )
+                if (isQuestion) {
+                  const now = new Date().toISOString()
+                  this.taskEngine.recordCompletedTask({
+                    id: `ans_${Date.now().toString(36)}`,
+                    intent: next.text,
+                    mode: this.mode,
+                    language: 'en-IN',
+                    source: next.source,
+                    status: 'COMPLETED',
+                    priority: 'normal',
+                    createdAt: now,
+                    updatedAt: now,
+                    steps: [],
+                    spokenSummary: replyText,
+                    evidence: [
+                      {
+                        kind: 'note',
+                        label: routed.model,
+                        value: replyText,
+                        verified: true,
+                        timestamp: now
+                      }
+                    ],
+                    routeHistory: [],
+                    metrics: { modelCalls: 1, screenshots: 0, durationMs: 0, interventions: 0 }
+                  })
+                  this.emitSnapshot()
+                } else {
+                  this.setCompanion('speaking', replyText.slice(0, 44))
                 }
-              ],
-              routeHistory: [],
-              metrics: { modelCalls: 1, screenshots: 0, durationMs: 0, interventions: 0 }
+                void this.speakReply(replyText)
+                continue
+              }
             }
-            // Push directly so OrbView displays the pure-black result card AND speaks the answer aloud
-            this.taskEngine.recordCompletedTask(qTask)
-            this.emitSnapshot()
-            void this.speakReply(ans.content)
-            continue
           } catch {
-            // Fall through to standard task pipeline if API error occurs
+            // Fall through cleanly
           }
         }
 

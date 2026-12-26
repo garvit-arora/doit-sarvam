@@ -603,10 +603,13 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
                 src={buddy.src}
                 alt={buddy.name}
                 draggable={false}
-                className="w-[68px] h-[68px] object-contain pointer-events-none pokemon-work"
+                className={`w-[68px] h-[68px] object-contain pointer-events-none ${
+                  state === 'processing' || state === 'executing' ? 'pokemon-work' : 'pokemon-float'
+                }`}
                 style={{
                   imageRendering: 'pixelated',
-                  filter: logoIsBlue ? 'drop-shadow(0 0 12px rgba(56,189,248,0.85))' : 'none'
+                  filter: logoIsBlue ? 'drop-shadow(0 0 12px rgba(56,189,248,0.85))' : 'none',
+                  transition: 'filter 240ms ease'
                 }}
               />
             </button>
