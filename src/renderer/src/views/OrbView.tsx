@@ -58,6 +58,7 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
   const [ballOpening, setBallOpening] = useState(false)
   const [ballHovered, setBallHovered] = useState(false)
   const [contextMenuOpen, setContextMenuOpen] = useState(false)
+  const [voiceSessionActive, setVoiceSessionActive] = useState(false)
   const [buddyIdx, setBuddyIdx] = useState(() => {
     const saved = Number(localStorage.getItem(DEFAULT_BUDDY_KEY) || '0')
     return Number.isFinite(saved) && saved >= 0 && saved < POKEMON_BUDDIES.length ? saved : 0
@@ -218,9 +219,21 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
     }
   }, [snapshot?.tasks])
 
-  // Real noise-filtered Web Audio VAD -> MediaRecorder -> LIVE Sarvam Saaras v4 STT (248ms!)
+  // Sync voiceSessionActive with global hotkeys (Copilot / Ctrl+Shift+Space -> ON; Emergency Stop -> OFF)
   useEffect(() => {
-    if (!isListening) {
+    if (state === 'listening') {
+      setDocked(false)
+      setVoiceSessionActive(true)
+    } else if (state === 'idle' && snapshot?.companionLabel === 'Stopped') {
+      setVoiceSessionActive(false)
+    }
+  }, [state, snapshot?.companionLabel])
+
+  // ONE uninterrupted mic session while voiceSessionActive is true:
+  // Opens getUserMedia ONCE, streams each utterance to Saaras v4 in the background,
+  // and immediately arms the next recording turn on the SAME stream — ZERO prompt-box flicker!
+  useEffect(() => {
+    if (!voiceSessionActive) {
       setIsSpeaking(false)
       setAmp(0)
       setLiveTranscript('')
@@ -242,11 +255,13 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
     }
 
     let cancelled = false
+    let sawRealSpeech = false
     const vad = vadRef.current
     vad.reset()
 
     const startRecordingTurn = (stream: MediaStream) => {
-      if (cancelled || (recorderRef.current && recorderRef.current.state === 'recording')) return
+      if (cancelled || !stream.active) return
+      if (recorderRef.current && recorderRef.current.state === 'recording') return
       try {
         const mimePref = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
           ? 'audio/webm;codecs=opus'
@@ -254,34 +269,37 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
           ? 'audio/webm'
           : ''
         const recorder = mimePref ? new MediaRecorder(stream, { mimeType: mimePref }) : new MediaRecorder(stream)
-        chunksRef.current = []
+        const localChunks: Blob[] = []
         recorder.ondataavailable = (ev) => {
-          if (ev.data.size > 0) chunksRef.current.push(ev.data)
+          if (ev.data.size > 0) localChunks.push(ev.data)
         }
-        recorder.onstop = async () => {
+        recorder.onstop = () => {
           const mime = recorder.mimeType || 'audio/webm'
-          const blob = new Blob(chunksRef.current, { type: mime })
-          chunksRef.current = []
-          if (blob.size > 800 && window.DOIT) {
+          const blob = new Blob(localChunks, { type: mime })
+          // Immediately arm the next recording turn on the SAME open mic stream so zero words are missed!
+          if (!cancelled && stream.active) {
+            sawRealSpeech = false
+            startRecordingTurn(stream)
+          }
+          if (blob.size > 800 && window.DOIT && !cancelled) {
             setLiveTranscript('Transcribing…')
-            const arr = await blob.arrayBuffer()
-            const bytes = new Uint8Array(arr)
-            let bin = ''
-            for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i])
-            const b64 = btoa(bin)
-            const res = await window.DOIT.submitAudio(b64, mime).catch(() => ({ transcript: '', live: false }))
-            setLiveTranscript(res.transcript || '')
-            if (continuousRef.current && convoActiveRef.current && !cancelled) {
-              setTimeout(() => {
-                if (convoActiveRef.current && !cancelled) {
-                  setLiveTranscript('')
-                  window.DOIT?.toggleListening()
-                }
-              }, 90)
-            }
+            void (async () => {
+              const arr = await blob.arrayBuffer()
+              const bytes = new Uint8Array(arr)
+              let bin = ''
+              for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i])
+              const b64 = btoa(bin)
+              const res = await window.DOIT!.submitAudio(b64, mime).catch(() => ({ transcript: '', live: false }))
+              if (!cancelled) {
+                setLiveTranscript(res.transcript || '')
+                setTimeout(() => {
+                  if (!cancelled) setLiveTranscript('')
+                }, 1800)
+              }
+            })()
           }
         }
-        recorder.start(250)
+        recorder.start(200)
         recorderRef.current = recorder
       } catch {
         // ignore recorder error
@@ -304,11 +322,7 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
         }
         setPermStatus((p) => ({ ...p, mic: true }))
         streamRef.current = stream
-
-        // Start recording IMMEDIATELY when mic opens so no word is ever dropped!
-        // AdaptiveVad controls the bluish <-> whitish logo and auto-ends the turn after silence.
         startRecordingTurn(stream)
-        let sawRealSpeech = false
 
         const ctx = new AudioContext()
         audioCtxRef.current = ctx
@@ -374,39 +388,12 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
       }
       if (rafRef.current) cancelAnimationFrame(rafRef.current)
       streamRef.current?.getTracks().forEach((t) => t.stop())
+      streamRef.current = null
       audioCtxRef.current?.close().catch(() => {})
+      audioCtxRef.current = null
       window.DOIT?.setSpeakingState?.(false)
     }
-  }, [isListening])
-
-  // Seamless continuous conversation: right after DOIT finishes responding/executing,
-  // automatically jump back into listening (fast, 120ms) until the user explicitly hits Stop!
-  useEffect(() => {
-    if (isListening) {
-      convoActiveRef.current = true
-      if (autoRestartTimerRef.current) {
-        clearTimeout(autoRestartTimerRef.current)
-        autoRestartTimerRef.current = null
-      }
-      return
-    }
-    if (state === 'idle' && convoActiveRef.current && continuousRef.current) {
-      if (autoRestartTimerRef.current) clearTimeout(autoRestartTimerRef.current)
-      autoRestartTimerRef.current = window.setTimeout(() => {
-        autoRestartTimerRef.current = null
-        if (convoActiveRef.current && continuousRef.current) {
-          setLiveTranscript('')
-          window.DOIT?.toggleListening()
-        }
-      }, 120)
-    }
-    return () => {
-      if (autoRestartTimerRef.current) {
-        clearTimeout(autoRestartTimerRef.current)
-        autoRestartTimerRef.current = null
-      }
-    }
-  }, [state, isListening])
+  }, [voiceSessionActive])
 
   const dismissVoiceTip = () => {
     setShowVoiceTip(false)
@@ -450,19 +437,15 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
     if (dragRef.current.moved) return
     dismissVoiceTip()
     setResultText(null)
-    convoActiveRef.current = true
-    window.DOIT?.toggleListening()
+    setVoiceSessionActive(true)
+    if (!isListening) window.DOIT?.toggleListening()
   }
 
   const handleStop = () => {
     if (dragRef.current.moved) return
-    convoActiveRef.current = false
+    setVoiceSessionActive(false)
     ttsAudioRef.current?.pause()
     ttsAudioRef.current = null
-    if (autoRestartTimerRef.current) {
-      clearTimeout(autoRestartTimerRef.current)
-      autoRestartTimerRef.current = null
-    }
     setIsSpeaking(false)
     setLiveTranscript('')
     window.DOIT?.stopAll()
@@ -526,7 +509,7 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
       : snapshot?.companionLabel || 'Working…'
 
   const logoIsBlue = isSpeaking || state === 'processing' || state === 'executing'
-  const showDockedPeek = docked && !isActive && !showOnboarding && !resultText
+  const showDockedPeek = docked && !voiceSessionActive && !isActive && !showOnboarding && !resultText
 
   return (
     <div
@@ -582,12 +565,12 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
             <PokeballMark size={50} opening={ballOpening} speaking={false} />
           </button>
         </div>
-      ) : isListening ? (
-        /* MIC ACTIVE: ONLY the animated Pokemon sprite listening (click to stop, drag anywhere) */
+      ) : voiceSessionActive || isListening ? (
+        /* CONTINUOUS VOICE SESSION: ONLY the animated Pokemon stays on screen continuously (never flashes prompt bar!) */
         <div
           data-interactive="true"
           onPointerDown={startPointerDrag}
-          className="flex flex-col items-center justify-center pt-2 cursor-grab active:cursor-grabbing"
+          className="flex flex-col items-end justify-center pt-2 gap-1.5 cursor-grab active:cursor-grabbing"
         >
           <div className="relative w-[88px] h-[88px] flex items-center justify-center">
             {isSpeaking && (
@@ -623,15 +606,21 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
                 className="w-[68px] h-[68px] object-contain pointer-events-none pokemon-work"
                 style={{
                   imageRendering: 'pixelated',
-                  filter: isSpeaking ? 'drop-shadow(0 0 12px rgba(56,189,248,0.85))' : 'none'
+                  filter: logoIsBlue ? 'drop-shadow(0 0 12px rgba(56,189,248,0.85))' : 'none'
                 }}
               />
             </button>
           </div>
 
-          {liveTranscript && (
-            <div className="skydive-status-pill px-3 py-1 rounded-full text-[11.5px] font-medium text-[#e0f2fe] max-w-[290px] truncate">
-              {liveTranscript}
+          {(liveTranscript || state === 'processing' || state === 'executing' || state === 'awaiting') && (
+            <div
+              className="px-3 py-1 rounded-full text-[11.5px] font-medium text-white max-w-[290px] truncate shadow-xl"
+              style={{
+                backgroundColor: '#000000',
+                border: '1px solid rgba(255, 255, 255, 0.14)'
+              }}
+            >
+              {liveTranscript || statusText}
             </div>
           )}
         </div>
