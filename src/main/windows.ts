@@ -9,6 +9,7 @@ import { app, BrowserWindow, screen } from 'electron'
 import { existsSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { stripWindowChromeWin32 } from '../../packages/freefall-adapter/winDesktop'
+import { getDoitAppIcon } from './tray'
 
 function getNativeHwnd(win: BrowserWindow): number {
   try {
@@ -117,7 +118,8 @@ export class DoitWindowManager {
   createOrbWindow(): BrowserWindow {
     const display = screen.getPrimaryDisplay().workArea
     const win = new BrowserWindow({
-      title: '',
+      title: 'DOIT',
+      icon: getDoitAppIcon(),
       width: display.width,
       height: display.height,
       x: Math.round(display.x),
@@ -169,7 +171,8 @@ export class DoitWindowManager {
       width: 392,
       height: 620,
       show: false,
-      title: '',
+      title: 'DOIT',
+      icon: getDoitAppIcon(),
       type: 'toolbar',
       frame: false,
       thickFrame: false,
@@ -233,7 +236,8 @@ export class DoitWindowManager {
     if (!this.approvalWin || this.approvalWin.isDestroyed()) {
       const display = screen.getPrimaryDisplay().workArea
       const win = new BrowserWindow({
-        title: '',
+        title: 'DOIT',
+        icon: getDoitAppIcon(),
         type: 'toolbar',
         width: 460,
         height: 320,
@@ -282,7 +286,8 @@ export class DoitWindowManager {
     if (!this.cursorWin || this.cursorWin.isDestroyed()) {
       const primary = screen.getPrimaryDisplay().bounds
       const win = new BrowserWindow({
-        title: '',
+        title: 'DOIT',
+        icon: getDoitAppIcon(),
         type: 'toolbar',
         x: primary.x,
         y: primary.y,
@@ -328,7 +333,8 @@ export class DoitWindowManager {
   openSettingsWindow(): BrowserWindow {
     if (!this.settingsWin || this.settingsWin.isDestroyed()) {
       const win = new BrowserWindow({
-        title: '',
+        title: 'DOIT',
+        icon: getDoitAppIcon(),
         width: 430,
         height: 640,
         type: 'toolbar',

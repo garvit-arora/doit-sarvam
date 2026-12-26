@@ -2,7 +2,7 @@ import {useState} from 'react';
 const questions = ['Is DOIT safe?', 'Do I need to enter an API key?', 'Which languages and models work?'];
 const answers = [
 <>Yes. Nothing is captured or transmitted before you grant microphone and screen consent. Password/OTP typing is blocked, sending or destructive actions require approval, and pressing Ctrl+Shift+X stops everything and releases held keys immediately.</>,
-<>No. End users never need to paste an API key or buy credits. DOIT routes requests through Genome Labs’ managed gateway (apps/gateway/server.ts) with rate limits and usage quotas — raw master keys are never embedded in the app.</>,
+<>No. End users never need to paste an API key or buy credits. DOIT routes requests through Genome Labs’ managed gateway with rate limits and usage quotas — raw master keys are never embedded in the app.</>,
 <>DOIT supports English, Hindi, and Hinglish voice via Sarvam saaras:v4 (248 ms), fast reasoning via sarvam-105b-conversations (165 ms), voice output via bulbul:v3, and pluggable visual grounding via Azure OpenAI (gpt-6.2-sol), Gemini (gemini-3.5-flash-lite), or Claude.</>
 ];
 export default function App(){

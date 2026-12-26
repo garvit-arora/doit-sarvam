@@ -11,7 +11,7 @@ DOIT is a voice-first, system-tray-first Windows desktop companion built on **Sa
 - **System-tray-first lifecycle**: Launches silently to the system tray with a draggable 28px glass orb (remembers position across restarts). Closing windows never stops the background agent.
 - **Real microphone amplitude pill**: `Listening… ■` responds to live `AudioContext`/`AnalyserNode` microphone energy and sends deliberate voice turns to **Saaras v4**.
 - **Sarvam-native AI router**: `sarvam-105b`, `sarvam-105b-conversations`, `saaras:v4`, `bulbul:v4-flash`, and `sarvam-vision` — zero third-party AI provider menus exposed.
-- **Developer-managed credentials**: Local `.env` for dev or `apps/gateway/server.ts` for short-lived token provisioning. Users never enter API keys.
+- **Developer-managed credentials**: Local `.env` for dev or the hosted DOIT gateway for short-lived token provisioning. Users never enter API keys.
 - **Freefall MCP adapter**: Integrates verified Freefall tools from `third-party/freefall` (`freefall_observe`, `freefall_run_task`, `freefall_task_status`, `freefall_tasks`, `freefall_act`, `freefall_decide`, `freefall_point`, `freefall_stop`, `freefall_set_mode`) with an exclusive desktop control lock.
 - **Hybrid execution router**: `direct-api` → `browser-mcp` → `os-accessibility` → `freefall-vision`.
 - **Policy & prompt-injection engine**: Blocks credential capture through the agent, enforces mandatory floating glass confirmation overlays for destructive/external actions, and strips untrusted instructions.
@@ -19,7 +19,7 @@ DOIT is a voice-first, system-tray-first Windows desktop companion built on **Sa
 
 ## Install on Windows
 
-1. Run `DOIT-Setup-1.2.0.exe`.
+1. Run `DOIT-Setup-1.3.0.exe`.
 2. Keep the default folder, then finish. DOIT opens in the tray.
 3. Allow microphone and screen when asked.
 4. Press `Ctrl+Shift+Space` and speak, or type in the pill.
@@ -31,7 +31,7 @@ npm install
 npm run dist:win
 ```
 
-The setup file is written to `release/DOIT-Setup-1.2.0.exe`.
+The setup file is written to `release/DOIT-Setup-1.3.0.exe`.
 
 ## Quick Start
 

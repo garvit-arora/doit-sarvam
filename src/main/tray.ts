@@ -1,40 +1,29 @@
-// Native two-color Windows system tray icon for DOIT:
-// - Whitish (pearl white + soft silver) when quiet / not speaking
-// - Bluish (sky blue + cobalt) when speaking / listening
+// DOIT system tray icon: black circle with a white cursor.
+// Speaking uses the same mark on a blue circle so listening stays visible.
 
-import { Menu, nativeImage, Tray } from 'electron'
+import { app, Menu, nativeImage, Tray } from 'electron'
+import { existsSync } from 'fs'
+import { join } from 'path'
+
+function assetPath(name: string): string {
+  const candidates = [
+    join(process.resourcesPath || '', name),
+    join(app.getAppPath(), 'resources', name),
+    join(process.cwd(), 'resources', name)
+  ]
+  return candidates.find((filePath) => filePath && existsSync(filePath)) || candidates[1]
+}
 
 export function createDoitTrayIcon(speaking = false): Electron.NativeImage {
-  const size = 32
-  const buf = Buffer.alloc(size * size * 4)
-  const cx = size / 2
-  const cy = size / 2
+  const file = assetPath(speaking ? 'tray-speaking.png' : 'tray.png')
+  const image = nativeImage.createFromPath(file)
+  if (image.isEmpty()) return image
+  return image.resize({ width: 16, height: 16 })
+}
 
-  // BGRA byte order on Windows
-  const left = speaking ? [235, 99, 37] : [225, 213, 203] // cobalt blue vs soft silver-white
-  const right = speaking ? [248, 189, 56] : [252, 250, 248] // sky blue vs pearl white
-
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const dx = x - cx + 0.5
-      const dy = y - cy + 0.5
-      const dist = Math.sqrt(dx * dx + dy * dy)
-      const idx = (y * size + x) * 4
-
-      const inOuterRing = dist <= 12.5 && dist >= 6.8
-      const inCore = dist <= 3.6
-      if (inOuterRing || inCore) {
-        const col = inCore ? right : dx < 0 ? left : right
-        buf[idx] = col[0]
-        buf[idx + 1] = col[1]
-        buf[idx + 2] = col[2]
-        buf[idx + 3] = 250
-      } else {
-        buf[idx + 3] = 0
-      }
-    }
-  }
-  return nativeImage.createFromBitmap(buf, { width: size, height: size })
+export function getDoitAppIcon(): Electron.NativeImage {
+  const file = assetPath('icon.png')
+  return nativeImage.createFromPath(file)
 }
 
 export interface TrayHandlers {

@@ -9,7 +9,7 @@ a{position:relative;cursor:pointer;text-decoration:none;color:inherit;transition
 .section-container{max-width:1072px;margin:0 auto;padding:0 24px}
 footer{display:flex;justify-content:space-between;padding:68px 0 96px;margin:0 auto;color:rgba(112,112,112,.4)}
 .footer-inner{display:flex;justify-content:space-between;gap:60px}
-.doit-mark{display:block;width:28px;height:28px;margin-right:70px;flex-shrink:0}
+.doit-mark{display:block;width:36px;height:36px;margin-right:70px;flex-shrink:0}
 nav>ul{display:grid;grid-template-columns:repeat(3,1fr);gap:80px;list-style:none;margin:4px 0 0 auto}
 nav>ul>li{display:flex;flex-direction:column;gap:6px}
 nav li ul{display:flex;flex-direction:column;gap:6px;list-style:none}

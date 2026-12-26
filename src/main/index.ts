@@ -5,7 +5,7 @@ import { app, desktopCapturer, globalShortcut, session } from 'electron'
 import { existsSync, readFileSync, watch, type FSWatcher } from 'fs'
 import { dirname, join } from 'path'
 import { DoitWindowManager } from './windows'
-import { createDoitTray, createDoitTrayIcon } from './tray'
+import { createDoitTray, createDoitTrayIcon, getDoitAppIcon } from './tray'
 import { DoitRuntime } from './runtime'
 import { shutdownWinWorker, warmupWinWorker } from '../../packages/freefall-adapter/winDesktop'
 import { resetVisionFailoverState } from '../../packages/vision-agent'
@@ -51,6 +51,7 @@ function loadDotEnv(override = false): string | null {
 
 function loadGatewayConfig(): void {
   if ((process.env.DOIT_GATEWAY_URL || '').trim()) return
+  const baked = 'https://doit-gateway.onrender.com'
   const candidates = [
     join(process.cwd(), 'doit-gateway.json'),
     join(app.getAppPath(), 'doit-gateway.json'),
@@ -70,6 +71,7 @@ function loadGatewayConfig(): void {
       // ignore invalid gateway config
     }
   }
+  process.env.DOIT_GATEWAY_URL = baked
 }
 const activeEnvPath = loadDotEnv(true)
 loadGatewayConfig()
@@ -86,6 +88,11 @@ let runtime: DoitRuntime | null = null
 
 app.whenReady().then(() => {
   app.setName('DOIT')
+  app.setAppUserModelId('com.genomelabs.doit')
+  const appIcon = getDoitAppIcon()
+  if (!appIcon.isEmpty() && process.platform === 'win32') {
+    app.dock?.setIcon?.(appIcon)
+  }
   loadGatewayConfig()
 
   // Grant microphone ('media') and screen-recording ('display-capture') permissions cleanly
