@@ -165,21 +165,26 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       }
       'strip_frame' {
         $hwnd = [IntPtr][Int64]$req.hwnd
-        # Clear WS_CAPTION (0x00C00000), WS_THICKFRAME (0x00040000), WS_SYSMENU (0x00080000), WS_BORDER (0x00800000), WS_DLGFRAME (0x00400000)
-        # Keep Electron's per-pixel alpha intact (do NOT zero DwmExtendFrameIntoClientArea, which disables alpha!)
+        # CRITICAL Windows 11 / Electron 35 fix (#46882):
+        # Without WS_POPUP (0x80000000), a top-level HWND has style 0x00000000 (WS_OVERLAPPED),
+        # causing Windows 11 DWM to paint a white inactive titlebar strip at y=0 on blur/unfocus!
+        # Setting WS_POPUP while clearing WS_CAPTION|WS_THICKFRAME|WS_SYSMENU|WS_MINIMIZEBOX|WS_MAXIMIZEBOX (0x00CF0000)
+        # makes DWM treat it as a true borderless popup with 100% intact per-pixel alpha transparency.
         $GWL_STYLE = -16
         $style = [DoitNative]::GetWindowLong($hwnd, $GWL_STYLE)
-        $newStyle = $style -band (-bnot 0x00CC0000)
-        [DoitNative]::SetWindowLong($hwnd, $GWL_STYLE, $newStyle) | Out-Null
-        # Clear DWM border (34 = DWMWA_BORDER_COLOR, -2 = DWMWA_COLOR_NONE) & caption color (35)
-        $none = -2
-        [DoitNative]::DwmSetWindowAttribute($hwnd, 34, [ref]$none, 4) | Out-Null
-        [DoitNative]::DwmSetWindowAttribute($hwnd, 35, [ref]$none, 4) | Out-Null
-        # Disable rounded frame corners (33 = DWMWA_WINDOW_CORNER_PREFERENCE, 1 = DWMWCP_DONOTROUND)
-        $noRound = 1
-        [DoitNative]::DwmSetWindowAttribute($hwnd, 33, [ref]$noRound, 4) | Out-Null
-        # Force DWM frame recalculation (SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED | SWP_NOACTIVATE)
-        [DoitNative]::SetWindowPos($hwnd, [IntPtr]::Zero, 0, 0, 0, 0, 0x0037) | Out-Null
+        $newStyle = ($style -band (-bnot 0x00CF0000)) -bor ([int]-2147483648)
+        if ($newStyle -ne $style) {
+          [DoitNative]::SetWindowLong($hwnd, $GWL_STYLE, $newStyle) | Out-Null
+          # Clear DWM border (34 = DWMWA_BORDER_COLOR, -2 = DWMWA_COLOR_NONE) & caption color (35)
+          $none = -2
+          [DoitNative]::DwmSetWindowAttribute($hwnd, 34, [ref]$none, 4) | Out-Null
+          [DoitNative]::DwmSetWindowAttribute($hwnd, 35, [ref]$none, 4) | Out-Null
+          # Disable rounded frame corners (33 = DWMWA_WINDOW_CORNER_PREFERENCE, 1 = DWMWCP_DONOTROUND)
+          $noRound = 1
+          [DoitNative]::DwmSetWindowAttribute($hwnd, 33, [ref]$noRound, 4) | Out-Null
+          # Force DWM frame recalculation (SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED | SWP_NOACTIVATE)
+          [DoitNative]::SetWindowPos($hwnd, [IntPtr]::Zero, 0, 0, 0, 0, 0x0037) | Out-Null
+        }
       }
       'cursor_pos' {
         $p = New-Object DOIT_POINT

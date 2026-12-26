@@ -29,6 +29,7 @@ function applyFramelessOverlayFixes(win: BrowserWindow): void {
   }
   win.once('ready-to-show', run)
   win.on('show', run)
+  win.on('focus', run)
   win.on('blur', run)
   run()
 }
