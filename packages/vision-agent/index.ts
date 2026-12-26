@@ -1,9 +1,10 @@
 // Live Visual Computer-Use Agent Brain for DOIT:
 //   fast 1280px JPEG capture (1:1 physical coords) -> pause if user moves mouse ->
-//   Brain thinks (thought + strategic plan + persistent working memory scratchpad) ->
+//   Brain thinks via Fast Cascading Vision Failover:
+//     (Azure OpenAI if set) -> Gemini -> Groq LPU -> OpenRouter (FREE-ONLY) -> (Anthropic if set)
+//   with tight AbortController timeouts + circuit-breaker cooldowns (0ms skip on busy providers) ->
 //   executes atomic action or fast micro-batch -> verifies on next frame -> repeats.
-// Supports Azure OpenAI (gpt-6.2-sol), Gemini (gemini-3.5-flash-lite), or Anthropic Claude
-// while keeping Sarvam (saaras:v4, bulbul:v3, sarvam-105b-conversations) for voice and fast chat.
+// Keeps Sarvam (saaras:v4, bulbul:v3, sarvam-105b-conversations) for 100% of voice and fast chat.
 
 import {
   captureScreenBase64Png,
@@ -73,40 +74,280 @@ export interface VisionLoopCallbacks {
   display: DisplayInfo
 }
 
-type VisionCreds =
-  | { provider: 'azure'; key: string; endpoint: string; deployment: string; apiVersion: string }
-  | { provider: 'gemini'; key: string }
-  | { provider: 'anthropic'; key: string }
+export type VisionProviderId = 'azure' | 'gemini' | 'groq' | 'openrouter' | 'anthropic'
 
-function getVisionCredentials(): VisionCreds | null {
-  const azureKey = (process.env.AZURE_OPENAI_API_KEY || '').trim()
-  const azureEndpoint = (process.env.AZURE_OPENAI_ENDPOINT || '').trim()
-  if (azureKey.length > 8 && /^https?:\/\//i.test(azureEndpoint)) {
-    return {
-      provider: 'azure',
-      key: azureKey,
-      endpoint: azureEndpoint.replace(/\/+$/, ''),
-      deployment: (process.env.AZURE_OPENAI_DEPLOYMENT || 'gpt-6.2-sol').trim(),
-      apiVersion: (process.env.AZURE_OPENAI_API_VERSION || '2025-01-01-preview').trim()
+export interface VisionProviderSlot {
+  id: VisionProviderId
+  slotKey: string
+  displayName: string
+  model: string
+  timeoutMs: number
+  cooldownMs: number
+  key: string
+  endpoint?: string
+  apiVersion?: string
+}
+
+export interface VisionDecisionResult {
+  decision: VisionBrainResponse
+  provider: VisionProviderId
+  model: string
+  latencyMs: number
+  failedOverFrom: string[]
+}
+
+export interface VisionFailoverOptions {
+  env?: Record<string, string | undefined>
+  fetchImpl?: typeof fetch
+  nowFn?: () => number
+  onFailover?: (fromLabel: string, toLabel: string, reason: string) => void
+}
+
+export const DEFAULT_GEMINI_VISION_MODEL = 'gemini-3.5-flash-lite'
+
+// Ultra-fast Groq LPU native vision models (17B active MoE)
+export const DEFAULT_GROQ_VISION_MODELS = [
+  'meta-llama/llama-4-scout-17b-16e-instruct',
+  'meta-llama/llama-4-maverick-17b-128e-instruct'
+] as const
+
+// Verified live OpenRouter FREE-ONLY ($0 prompt / $0 completion) vision models, ordered fastest-first.
+// openrouter/free is OpenRouter's official zero-cost auto-router as a future-proof safety net.
+export const DEFAULT_OPENROUTER_FREE_VISION_MODELS = [
+  'google/gemma-4-26b-a4b-it:free',
+  'google/gemma-4-31b-it:free',
+  'nvidia/nemotron-3.5-super-vl:free',
+  'particle-ai/particle-1:free',
+  'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+  'openrouter/free'
+] as const
+
+export function isFreeOpenRouterModel(modelId: string): boolean {
+  const clean = modelId.trim()
+  if (!clean) return false
+  return /:free$/i.test(clean) || /^openrouter\/free$/i.test(clean)
+}
+
+export function filterFreeOpenRouterModels(models: string[]): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const m of models) {
+    const clean = m.trim()
+    if (!clean || !isFreeOpenRouterModel(clean)) continue
+    const key = clean.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(clean)
+  }
+  return out
+}
+
+function parseCsvList(raw: string | undefined): string[] {
+  return (raw || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+}
+
+function parsePositiveMs(raw: string | undefined, fallback: number): number {
+  const n = Number(raw)
+  return Number.isFinite(n) && n >= 1000 ? Math.round(n) : fallback
+}
+
+// Circuit-breaker state so overloaded providers ("high demand" / 429 / 503 / timeout) are skipped in 0ms
+const providerCooldownUntil = new Map<VisionProviderId, number>()
+const slotCooldownUntil = new Map<string, number>()
+const providerCooldownReason = new Map<VisionProviderId, string>()
+let lastActiveVisionState: {
+  provider: VisionProviderId
+  model: string
+  latencyMs: number
+  at: number
+  wasFailover: boolean
+} | null = null
+
+export function resetVisionFailoverState(): void {
+  providerCooldownUntil.clear()
+  slotCooldownUntil.clear()
+  providerCooldownReason.clear()
+  lastActiveVisionState = null
+}
+
+export function getVisionFailoverSnapshot(now = Date.now()): {
+  lastActive: typeof lastActiveVisionState
+  coolingDown: Array<{ provider: VisionProviderId; remainingSec: number; reason: string }>
+} {
+  const coolingDown: Array<{ provider: VisionProviderId; remainingSec: number; reason: string }> = []
+  for (const [provider, until] of providerCooldownUntil.entries()) {
+    if (until > now) {
+      coolingDown.push({
+        provider,
+        remainingSec: Math.ceil((until - now) / 1000),
+        reason: providerCooldownReason.get(provider) || 'busy'
+      })
     }
   }
-  const gemini = (process.env.GEMINI_API_KEY || '').trim()
-  if (gemini.length > 8) return { provider: 'gemini', key: gemini }
-  const anthropic = (process.env.ANTHROPIC_API_KEY || '').trim()
-  if (anthropic.length > 8) return { provider: 'anthropic', key: anthropic }
-  return null
+  return { lastActive: lastActiveVisionState, coolingDown }
 }
 
-export function hasVisionKey(): boolean {
-  return Boolean(getVisionCredentials())
+export function getConfiguredVisionSlots(
+  env: Record<string, string | undefined> = process.env
+): VisionProviderSlot[] {
+  const slots: VisionProviderSlot[] = []
+
+  // Optional 0: Azure OpenAI (only if both key and endpoint are explicitly configured)
+  const azureKey = (env.AZURE_OPENAI_API_KEY || '').trim()
+  const azureEndpoint = (env.AZURE_OPENAI_ENDPOINT || '').trim()
+  if (azureKey.length > 8 && /^https?:\/\//i.test(azureEndpoint)) {
+    const deployment = (env.AZURE_OPENAI_DEPLOYMENT || 'gpt-6.2-sol').trim()
+    slots.push({
+      id: 'azure',
+      slotKey: `azure:${deployment}`,
+      displayName: 'Azure',
+      model: deployment,
+      timeoutMs: parsePositiveMs(env.VISION_AZURE_TIMEOUT_MS, 8000),
+      cooldownMs: 45_000,
+      key: azureKey,
+      endpoint: azureEndpoint.replace(/\/+$/, ''),
+      apiVersion: (env.AZURE_OPENAI_API_VERSION || '2025-01-01-preview').trim()
+    })
+  }
+
+  // Tier 1 (Primary): Gemini
+  const geminiKey = (env.GEMINI_API_KEY || '').trim()
+  if (geminiKey.length > 8) {
+    const model = (env.GEMINI_VISION_MODEL || DEFAULT_GEMINI_VISION_MODEL).trim()
+    slots.push({
+      id: 'gemini',
+      slotKey: `gemini:${model}`,
+      displayName: 'Gemini',
+      model,
+      timeoutMs: parsePositiveMs(env.VISION_GEMINI_TIMEOUT_MS, 5500),
+      cooldownMs: parsePositiveMs(env.VISION_GEMINI_COOLDOWN_MS, 60_000),
+      key: geminiKey
+    })
+  }
+
+  // Tier 2 (Ultra-Fast LPU Fallback): Groq
+  const groqKey = (env.GROQ_API_KEY || '').trim()
+  if (groqKey.length > 8) {
+    const customGroq = [
+      ...parseCsvList(env.GROQ_VISION_MODEL),
+      ...parseCsvList(env.GROQ_VISION_MODELS)
+    ]
+    const groqModels = Array.from(
+      new Set([...customGroq, ...DEFAULT_GROQ_VISION_MODELS])
+    )
+    const groqTimeout = parsePositiveMs(env.VISION_GROQ_TIMEOUT_MS, 5500)
+    const groqCooldown = parsePositiveMs(env.VISION_GROQ_COOLDOWN_MS, 45_000)
+    for (const model of groqModels) {
+      slots.push({
+        id: 'groq',
+        slotKey: `groq:${model}`,
+        displayName: 'Groq',
+        model,
+        timeoutMs: groqTimeout,
+        cooldownMs: groqCooldown,
+        key: groqKey
+      })
+    }
+  }
+
+  // Tier 3 (Free-Only Last-Resort Fallback): OpenRouter — strictly enforces `:free` / `openrouter/free`!
+  const openRouterKey = (env.OPENROUTER_API_KEY || '').trim()
+  if (openRouterKey.length > 8) {
+    const requestedCustom = [
+      ...parseCsvList(env.OPENROUTER_VISION_MODEL),
+      ...parseCsvList(env.OPENROUTER_VISION_MODELS)
+    ]
+    const safeCustom = filterFreeOpenRouterModels(requestedCustom)
+    const freeModels = filterFreeOpenRouterModels([
+      ...safeCustom,
+      ...DEFAULT_OPENROUTER_FREE_VISION_MODELS
+    ])
+    const orTimeout = parsePositiveMs(env.VISION_OPENROUTER_TIMEOUT_MS, 8000)
+    const orCooldown = parsePositiveMs(env.VISION_OPENROUTER_COOLDOWN_MS, 60_000)
+    for (const model of freeModels) {
+      slots.push({
+        id: 'openrouter',
+        slotKey: `openrouter:${model}`,
+        displayName: 'OpenRouter (free)',
+        model,
+        timeoutMs: orTimeout,
+        cooldownMs: orCooldown,
+        key: openRouterKey
+      })
+    }
+  }
+
+  // Optional Tier 4: Anthropic Claude
+  const anthropicKey = (env.ANTHROPIC_API_KEY || '').trim()
+  if (anthropicKey.length > 8) {
+    const model = (env.ANTHROPIC_VISION_MODEL || 'claude-sonnet-4-20250514').trim()
+    slots.push({
+      id: 'anthropic',
+      slotKey: `anthropic:${model}`,
+      displayName: 'Anthropic',
+      model,
+      timeoutMs: parsePositiveMs(env.VISION_ANTHROPIC_TIMEOUT_MS, 9000),
+      cooldownMs: 60_000,
+      key: anthropicKey
+    })
+  }
+
+  return slots
 }
 
-export function getActiveVisionProviderLabel(): string {
-  const creds = getVisionCredentials()
-  if (!creds) return 'None'
-  if (creds.provider === 'azure') return `Azure OpenAI (${creds.deployment})`
-  if (creds.provider === 'gemini') return `Gemini (${process.env.GEMINI_VISION_MODEL || 'gemini-3.5-flash-lite'})`
-  return `Anthropic (${process.env.ANTHROPIC_VISION_MODEL || 'claude-sonnet-4-20250514'})`
+export function hasVisionKey(env: Record<string, string | undefined> = process.env): boolean {
+  return getConfiguredVisionSlots(env).length > 0
+}
+
+function shortProviderLabel(id: VisionProviderId): string {
+  switch (id) {
+    case 'azure':
+      return 'Azure'
+    case 'gemini':
+      return 'Gemini'
+    case 'groq':
+      return 'Groq'
+    case 'openrouter':
+      return 'OR:free'
+    case 'anthropic':
+      return 'Claude'
+  }
+}
+
+export function getActiveVisionProviderLabel(
+  env: Record<string, string | undefined> = process.env,
+  now = Date.now()
+): string {
+  const slots = getConfiguredVisionSlots(env)
+  if (slots.length === 0) return 'None'
+
+  const orderedProviders: VisionProviderId[] = []
+  for (const s of slots) {
+    if (!orderedProviders.includes(s.id)) orderedProviders.push(s.id)
+  }
+
+  const chainLabel = orderedProviders.map(shortProviderLabel).join(' → ')
+  const geminiBusy = (providerCooldownUntil.get('gemini') || 0) > now
+
+  if (lastActiveVisionState && now - lastActiveVisionState.at < 120_000) {
+    const activeName = shortProviderLabel(lastActiveVisionState.provider)
+    if (lastActiveVisionState.wasFailover || (geminiBusy && lastActiveVisionState.provider !== 'gemini')) {
+      return `${activeName} (${lastActiveVisionState.latencyMs}ms · failover)`
+    }
+    if (orderedProviders.length > 1) {
+      return `${activeName} (${lastActiveVisionState.latencyMs}ms) · ${chainLabel}`
+    }
+    return `${activeName} (${lastActiveVisionState.latencyMs}ms)`
+  }
+
+  if (orderedProviders.length === 1) {
+    const first = slots[0]
+    return `${first.displayName} (${first.model})`
+  }
+  return chainLabel
 }
 
 const SYSTEM_PROMPT = [
@@ -152,10 +393,20 @@ const SYSTEM_PROMPT = [
   '   - When the goal is complete, return action="done" with a concise summary in "answer".'
 ].join('\n')
 
-function buildAzureUrl(creds: Extract<VisionCreds, { provider: 'azure' }>): string {
-  if (/\/chat\/completions/i.test(creds.endpoint)) return creds.endpoint
-  if (/\/openai\/v1\/?$/i.test(creds.endpoint)) return `${creds.endpoint}/chat/completions`
-  return `${creds.endpoint}/openai/deployments/${encodeURIComponent(creds.deployment)}/chat/completions?api-version=${encodeURIComponent(creds.apiVersion)}`
+class VisionProviderError extends Error {
+  status: number
+  constructor(message: string, status = 0) {
+    super(message)
+    this.name = 'VisionProviderError'
+    this.status = status
+  }
+}
+
+function buildAzureUrl(slot: VisionProviderSlot): string {
+  const endpoint = slot.endpoint || ''
+  if (/\/chat\/completions/i.test(endpoint)) return endpoint
+  if (/\/openai\/v1\/?$/i.test(endpoint)) return `${endpoint}/chat/completions`
+  return `${endpoint}/openai/deployments/${encodeURIComponent(slot.model)}/chat/completions?api-version=${encodeURIComponent(slot.apiVersion || '2025-01-01-preview')}`
 }
 
 export function extractActionBatch(raw: VisionBrainResponse | null): AtomicVisionAction[] {
@@ -171,6 +422,7 @@ export function extractActionBatch(raw: VisionBrainResponse | null): AtomicVisio
         y: raw.y,
         toX: raw.toX,
         toY: raw.toY,
+        kind: raw.kind,
         text: raw.text,
         keys: raw.keys,
         appName: raw.appName,
@@ -185,37 +437,62 @@ export function extractActionBatch(raw: VisionBrainResponse | null): AtomicVisio
   return []
 }
 
-async function decideNextTurn(
-  goal: string,
-  plan: string[],
-  scratchpad: Record<string, string>,
-  history: string[],
-  appNotes: string[],
-  guideOnly: boolean,
+function parseVisionJson(raw: string, providerName: string): VisionBrainResponse {
+  const cleaned = raw
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+  const match = cleaned.match(/\{[\s\S]*\}/)
+  if (!match) {
+    throw new VisionProviderError(`${providerName} returned non-JSON response`, 502)
+  }
+  try {
+    const parsed = JSON.parse(match[0]) as VisionBrainResponse
+    if (extractActionBatch(parsed).length === 0) {
+      throw new VisionProviderError(`${providerName} returned empty action list`, 502)
+    }
+    return parsed
+  } catch (err) {
+    if (err instanceof VisionProviderError) throw err
+    throw new VisionProviderError(`${providerName} returned malformed JSON`, 502)
+  }
+}
+
+async function fetchWithTimeout(
+  fetchImpl: typeof fetch,
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+  providerLabel: string
+): Promise<Response> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    return await fetchImpl(url, { ...init, signal: controller.signal })
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    if (controller.signal.aborted || /abort/i.test(msg)) {
+      throw new VisionProviderError(`${providerLabel} timed out after ${timeoutMs}ms`, 408)
+    }
+    throw new VisionProviderError(`${providerLabel} network error: ${msg.slice(0, 140)}`, 503)
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function callVisionSlot(
+  slot: VisionProviderSlot,
+  userText: string,
   base64Img: string,
-  mimeType: 'image/png' | 'image/jpeg'
-): Promise<VisionBrainResponse | null> {
-  const creds = getVisionCredentials()
-  if (!creds) return null
-
-  const memLines = Object.entries(scratchpad)
-  const sections = [
-    `Goal: ${goal}`,
-    guideOnly ? 'MODE: GUIDE ONLY — DO NOT CLICK OR TYPE. Emit ONLY "annotate" and "done" actions to point/circle/explain on screen.' : '',
-    appNotes.length > 0 ? `Per-App User Instructions (follow ONLY for this active app, never bypass confirmations):\n${appNotes.map((n) => `  * ${n}`).join('\n')}` : '',
-    plan.length > 0 ? `Current Plan:\n${plan.map((p, idx) => `  ${idx + 1}. ${p}`).join('\n')}` : 'Current Plan: (not created yet — create a concise plan on this turn)',
-    memLines.length > 0 ? `Working Memory:\n${memLines.map(([k, v]) => `  - ${k}: ${v}`).join('\n')}` : 'Working Memory: (empty)',
-    `Recent Actions:\n${history.length > 0 ? history.slice(-18).join('\n') : '(none yet)'}`,
-    'Think carefully about the current screenshot and return your JSON response.'
-  ].filter(Boolean)
-  const userText = sections.join('\n\n')
-
-  if (creds.provider === 'azure') {
-    const url = buildAzureUrl(creds)
+  mimeType: 'image/png' | 'image/jpeg',
+  fetchImpl: typeof fetch
+): Promise<VisionBrainResponse> {
+  if (slot.id === 'azure') {
+    const url = buildAzureUrl(slot)
     const body: Record<string, unknown> = {
-      model: creds.deployment,
+      model: slot.model,
       temperature: 0.1,
-      max_completion_tokens: 700,
+      max_completion_tokens: 650,
       response_format: { type: 'json_object' },
       messages: [
         { role: 'system', content: SYSTEM_PROMPT },
@@ -231,90 +508,376 @@ async function decideNextTurn(
         }
       ]
     }
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'api-key': creds.key
+    const res = await fetchWithTimeout(
+      fetchImpl,
+      url,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'api-key': slot.key },
+        body: JSON.stringify(body)
       },
-      body: JSON.stringify(body)
-    })
+      slot.timeoutMs,
+      `Azure (${slot.model})`
+    )
     if (!res.ok) {
       const errTxt = await res.text().catch(() => '')
-      throw new Error(`Azure OpenAI (${creds.deployment}) HTTP ${res.status}: ${errTxt.slice(0, 220)}`)
+      throw new VisionProviderError(`Azure (${slot.model}) HTTP ${res.status}: ${errTxt.slice(0, 200)}`, res.status)
     }
-    const data = (await res.json()) as {
-      choices?: Array<{ message?: { content?: string } }>
-    }
-    const raw = data.choices?.[0]?.message?.content || ''
-    const match = raw.match(/\{[\s\S]*\}/)
-    return match ? (JSON.parse(match[0]) as VisionBrainResponse) : null
+    const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> }
+    return parseVisionJson(data.choices?.[0]?.message?.content || '', `Azure (${slot.model})`)
   }
 
-  if (creds.provider === 'gemini') {
-    const model = process.env.GEMINI_VISION_MODEL || 'gemini-3.5-flash-lite'
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(creds.key)}`
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        system_instruction: { parts: [{ text: SYSTEM_PROMPT }] },
-        generationConfig: { temperature: 0.1, maxOutputTokens: 700, responseMimeType: 'application/json' },
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              { text: userText },
-              { inline_data: { mime_type: mimeType, data: base64Img } }
-            ]
-          }
-        ]
-      })
-    })
+  if (slot.id === 'gemini') {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(slot.model)}:generateContent?key=${encodeURIComponent(slot.key)}`
+    const res = await fetchWithTimeout(
+      fetchImpl,
+      url,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          system_instruction: { parts: [{ text: SYSTEM_PROMPT }] },
+          generationConfig: { temperature: 0.1, maxOutputTokens: 600, responseMimeType: 'application/json' },
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                { text: userText },
+                { inline_data: { mime_type: mimeType, data: base64Img } }
+              ]
+            }
+          ]
+        })
+      },
+      slot.timeoutMs,
+      `Gemini (${slot.model})`
+    )
     if (!res.ok) {
       const errTxt = await res.text().catch(() => '')
-      throw new Error(`Gemini vision HTTP ${res.status}: ${errTxt.slice(0, 180)}`)
+      throw new VisionProviderError(`Gemini (${slot.model}) HTTP ${res.status}: ${errTxt.slice(0, 200)}`, res.status)
     }
     const data = (await res.json()) as {
       candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>
     }
-    const raw = data.candidates?.[0]?.content?.parts?.[0]?.text || ''
-    const match = raw.match(/\{[\s\S]*\}/)
-    return match ? (JSON.parse(match[0]) as VisionBrainResponse) : null
+    return parseVisionJson(data.candidates?.[0]?.content?.parts?.[0]?.text || '', `Gemini (${slot.model})`)
+  }
+
+  if (slot.id === 'groq') {
+    // Combine instructions + turn context inside the user message so every Groq vision model accepts it cleanly.
+    const combinedPrompt = `${SYSTEM_PROMPT}\n\n---\n\n${userText}\n\nRespond strictly with one valid JSON object.`
+    const res = await fetchWithTimeout(
+      fetchImpl,
+      'https://api.groq.com/openai/v1/chat/completions',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${slot.key}`
+        },
+        body: JSON.stringify({
+          model: slot.model,
+          temperature: 0.1,
+          max_completion_tokens: 600,
+          response_format: { type: 'json_object' },
+          messages: [
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: combinedPrompt },
+                {
+                  type: 'image_url',
+                  image_url: { url: `data:${mimeType};base64,${base64Img}` }
+                }
+              ]
+            }
+          ]
+        })
+      },
+      slot.timeoutMs,
+      `Groq (${slot.model})`
+    )
+    if (!res.ok) {
+      const errTxt = await res.text().catch(() => '')
+      throw new VisionProviderError(`Groq (${slot.model}) HTTP ${res.status}: ${errTxt.slice(0, 200)}`, res.status)
+    }
+    const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> }
+    return parseVisionJson(data.choices?.[0]?.message?.content || '', `Groq (${slot.model})`)
+  }
+
+  if (slot.id === 'openrouter') {
+    // Hard safety invariant: NEVER allow a paid OpenRouter model to be requested!
+    if (!isFreeOpenRouterModel(slot.model)) {
+      throw new VisionProviderError(`Blocked non-free OpenRouter model: ${slot.model}`, 403)
+    }
+    // Merge instructions into the user turn (Gemma/free providers frequently reject role:"system" with images).
+    const combinedPrompt = `${SYSTEM_PROMPT}\n\n---\n\n${userText}\n\nReturn ONLY raw valid JSON (no markdown, no explanation).`
+    const isReasoningModel = /reasoning|r1|thinking/i.test(slot.model)
+    const res = await fetchWithTimeout(
+      fetchImpl,
+      'https://openrouter.ai/api/v1/chat/completions',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${slot.key}`,
+          'HTTP-Referer': 'https://doit-sarvam.vercel.app',
+          'X-Title': 'DOIT Desktop Agent'
+        },
+        body: JSON.stringify({
+          model: slot.model,
+          temperature: 0.1,
+          max_tokens: isReasoningModel ? 1400 : 550,
+          messages: [
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: combinedPrompt },
+                {
+                  type: 'image_url',
+                  image_url: { url: `data:${mimeType};base64,${base64Img}` }
+                }
+              ]
+            }
+          ]
+        })
+      },
+      slot.timeoutMs,
+      `OpenRouter (${slot.model})`
+    )
+    if (!res.ok) {
+      const errTxt = await res.text().catch(() => '')
+      throw new VisionProviderError(`OpenRouter (${slot.model}) HTTP ${res.status}: ${errTxt.slice(0, 200)}`, res.status)
+    }
+    const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> }
+    return parseVisionJson(data.choices?.[0]?.message?.content || '', `OpenRouter (${slot.model})`)
   }
 
   // Anthropic Claude vision fallback
-  const model = process.env.ANTHROPIC_VISION_MODEL || 'claude-sonnet-4-20250514'
-  const res = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-api-key': creds.key,
-      'anthropic-version': '2023-06-01'
+  const res = await fetchWithTimeout(
+    fetchImpl,
+    'https://api.anthropic.com/v1/messages',
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': slot.key,
+        'anthropic-version': '2023-06-01'
+      },
+      body: JSON.stringify({
+        model: slot.model,
+        max_tokens: 650,
+        system: SYSTEM_PROMPT,
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'image', source: { type: 'base64', media_type: mimeType, data: base64Img } },
+              { type: 'text', text: userText }
+            ]
+          }
+        ]
+      })
     },
-    body: JSON.stringify({
-      model,
-      max_tokens: 700,
-      system: SYSTEM_PROMPT,
-      messages: [
-        {
-          role: 'user',
-          content: [
-            { type: 'image', source: { type: 'base64', media_type: mimeType, data: base64Img } },
-            { type: 'text', text: userText }
-          ]
-        }
-      ]
-    })
-  })
+    slot.timeoutMs,
+    `Anthropic (${slot.model})`
+  )
   if (!res.ok) {
     const errTxt = await res.text().catch(() => '')
-    throw new Error(`Anthropic vision HTTP ${res.status}: ${errTxt.slice(0, 180)}`)
+    throw new VisionProviderError(`Anthropic (${slot.model}) HTTP ${res.status}: ${errTxt.slice(0, 200)}`, res.status)
   }
   const data = (await res.json()) as { content?: Array<{ text?: string }> }
-  const raw = data.content?.[0]?.text || ''
-  const match = raw.match(/\{[\s\S]*\}/)
-  return match ? (JSON.parse(match[0]) as VisionBrainResponse) : null
+  return parseVisionJson(data.content?.[0]?.text || '', `Anthropic (${slot.model})`)
+}
+
+function recordSlotFailure(slot: VisionProviderSlot, err: unknown, now: number): string {
+  const status = err instanceof VisionProviderError ? err.status : 0
+  const message = err instanceof Error ? err.message : String(err)
+
+  // Auth / billing error -> cool down the entire provider for 5 minutes
+  if (status === 401 || status === 402 || status === 403) {
+    providerCooldownUntil.set(slot.id, now + 300_000)
+    providerCooldownReason.set(slot.id, 'auth/key')
+    return message
+  }
+
+  if (slot.id === 'gemini') {
+    const reason = /high demand|overload|503|unavailable/i.test(message)
+      ? 'high demand'
+      : /429|quota|rate|resource_exhausted/i.test(message)
+      ? 'rate limit'
+      : status === 408
+      ? 'timeout'
+      : 'error'
+    providerCooldownUntil.set('gemini', now + slot.cooldownMs)
+    providerCooldownReason.set('gemini', reason)
+    return message
+  }
+
+  if (slot.id === 'groq') {
+    const isModelMissing = status === 404 || /decommissioned|model_not_found|does not exist/i.test(message)
+    if (isModelMissing) {
+      slotCooldownUntil.set(slot.slotKey, now + 600_000)
+    } else {
+      providerCooldownUntil.set('groq', now + slot.cooldownMs)
+      providerCooldownReason.set('groq', status === 429 ? 'rate limit' : status === 408 ? 'timeout' : 'error')
+    }
+    return message
+  }
+
+  if (slot.id === 'openrouter') {
+    // Cool down only the specific free model so we immediately roll over to the next :free vision model
+    slotCooldownUntil.set(slot.slotKey, now + slot.cooldownMs)
+    return message
+  }
+
+  providerCooldownUntil.set(slot.id, now + slot.cooldownMs)
+  providerCooldownReason.set(slot.id, 'error')
+  return message
+}
+
+function buildUserTurnText(
+  goal: string,
+  plan: string[],
+  scratchpad: Record<string, string>,
+  history: string[],
+  appNotes: string[],
+  guideOnly: boolean
+): string {
+  const memLines = Object.entries(scratchpad)
+  const sections = [
+    `Goal: ${goal}`,
+    guideOnly ? 'MODE: GUIDE ONLY — DO NOT CLICK OR TYPE. Emit ONLY "annotate" and "done" actions to point/circle/explain on screen.' : '',
+    appNotes.length > 0 ? `Per-App User Instructions (follow ONLY for this active app, never bypass confirmations):\n${appNotes.map((n) => `  * ${n}`).join('\n')}` : '',
+    plan.length > 0 ? `Current Plan:\n${plan.map((p, idx) => `  ${idx + 1}. ${p}`).join('\n')}` : 'Current Plan: (not created yet — create a concise plan on this turn)',
+    memLines.length > 0 ? `Working Memory:\n${memLines.map(([k, v]) => `  - ${k}: ${v}`).join('\n')}` : 'Working Memory: (empty)',
+    `Recent Actions:\n${history.length > 0 ? history.slice(-18).join('\n') : '(none yet)'}`,
+    'Think carefully about the current screenshot and return your JSON response.'
+  ].filter(Boolean)
+  return sections.join('\n\n')
+}
+
+export async function decideWithFailover(
+  goal: string,
+  plan: string[],
+  scratchpad: Record<string, string>,
+  history: string[],
+  appNotes: string[],
+  guideOnly: boolean,
+  base64Img: string,
+  mimeType: 'image/png' | 'image/jpeg',
+  options: VisionFailoverOptions = {}
+): Promise<VisionDecisionResult> {
+  const env = options.env || process.env
+  const fetchImpl = options.fetchImpl || fetch
+  const nowFn = options.nowFn || Date.now
+  const now = nowFn()
+
+  const allSlots = getConfiguredVisionSlots(env)
+  if (allSlots.length === 0) {
+    throw new VisionProviderError(
+      'No vision API key configured. Add GEMINI_API_KEY, GROQ_API_KEY, or OPENROUTER_API_KEY in d:\\Sarvam\\.env.',
+      400
+    )
+  }
+
+  const userText = buildUserTurnText(goal, plan, scratchpad, history, appNotes, guideOnly)
+  const primaryProviderId = allSlots[0].id
+
+  const isCoolingDown = (s: VisionProviderSlot, t: number): boolean =>
+    (providerCooldownUntil.get(s.id) || 0) > t || (slotCooldownUntil.get(s.slotKey) || 0) > t
+
+  // Healthy slots in strict priority order: Azure (if set) -> Gemini -> Groq -> OpenRouter (:free) -> Anthropic
+  let candidates = allSlots.filter((s) => !isCoolingDown(s, now))
+  const allCoolingDown = candidates.length === 0
+  // If every configured slot happens to be cooling down simultaneously, probe soonest-expiring first so we recover fast
+  if (allCoolingDown) {
+    candidates = [...allSlots].sort((a, b) => {
+      const untilA = Math.max(providerCooldownUntil.get(a.id) || 0, slotCooldownUntil.get(a.slotKey) || 0)
+      const untilB = Math.max(providerCooldownUntil.get(b.id) || 0, slotCooldownUntil.get(b.slotKey) || 0)
+      return untilA - untilB
+    })
+  }
+
+  const errors: string[] = []
+  const failedOverFrom: string[] = []
+  const failedProvidersThisTurn = new Set<VisionProviderId>()
+  let openRouterAttempts = 0
+
+  for (let i = 0; i < candidates.length; i++) {
+    const slot = candidates[i]
+    const tNow = nowFn()
+
+    // Skip slots whose provider was cooled down (or already suffered a provider-wide failure this turn)
+    if (allCoolingDown) {
+      if (failedProvidersThisTurn.has(slot.id)) continue
+    } else if (isCoolingDown(slot, tNow)) {
+      continue
+    }
+
+    // Keep worst-case latency bounded: try at most 3 OpenRouter :free models in a single turn
+    if (slot.id === 'openrouter') {
+      if (openRouterAttempts >= 3) continue
+      openRouterAttempts += 1
+    }
+
+    const t0 = nowFn()
+    try {
+      const decision = await callVisionSlot(slot, userText, base64Img, mimeType, fetchImpl)
+      const latencyMs = Math.max(1, nowFn() - t0)
+      const wasFailover = failedOverFrom.length > 0 || slot.id !== primaryProviderId
+
+      // Clear any stale cooldown on success
+      providerCooldownUntil.delete(slot.id)
+      slotCooldownUntil.delete(slot.slotKey)
+      providerCooldownReason.delete(slot.id)
+
+      lastActiveVisionState = {
+        provider: slot.id,
+        model: slot.model,
+        latencyMs,
+        at: nowFn(),
+        wasFailover
+      }
+
+      if (wasFailover) {
+        console.log(`[DOIT Vision] Served by ${slot.displayName} (${slot.model}) in ${latencyMs}ms`)
+      }
+
+      return {
+        decision,
+        provider: slot.id,
+        model: slot.model,
+        latencyMs,
+        failedOverFrom
+      }
+    } catch (err) {
+      const prevProviderCooldown = providerCooldownUntil.get(slot.id) || 0
+      const errMsg = recordSlotFailure(slot, err, nowFn())
+      if ((providerCooldownUntil.get(slot.id) || 0) > prevProviderCooldown) {
+        failedProvidersThisTurn.add(slot.id)
+      }
+      errors.push(`${slot.displayName}/${slot.model}: ${errMsg}`)
+      failedOverFrom.push(slot.displayName)
+
+      // Peek at next eligible slot for crisp failover logging/UI update
+      const nextSlot = candidates.slice(i + 1).find((next) =>
+        allCoolingDown ? !failedProvidersThisTurn.has(next.id) : !isCoolingDown(next, nowFn())
+      )
+      if (nextSlot) {
+        console.warn(
+          `[DOIT Vision] ${slot.displayName} (${slot.model}) failed -> failing over immediately to ${nextSlot.displayName} (${nextSlot.model}). Reason: ${errMsg.slice(0, 140)}`
+        )
+        if (nextSlot.id !== slot.id) {
+          options.onFailover?.(slot.displayName, nextSlot.displayName, errMsg)
+        }
+      }
+    }
+  }
+
+  throw new VisionProviderError(
+    `All configured vision providers failed. ${errors.slice(0, 3).join(' | ')}`,
+    503
+  )
 }
 
 function cursorDistance(a: { x: number; y: number }, b: { x: number; y: number }): number {
@@ -366,7 +929,7 @@ export async function runVisualComputerLoop(
     return {
       ok: false,
       summary:
-        'Add AZURE_OPENAI_API_KEY + AZURE_OPENAI_ENDPOINT, GEMINI_API_KEY, or ANTHROPIC_API_KEY in d:\\Sarvam\\.env to enable visual screen clicking.',
+        'Add GEMINI_API_KEY, GROQ_API_KEY, or OPENROUTER_API_KEY in d:\\Sarvam\\.env to enable visual screen clicking.',
       screenshots: 0
     }
   }
@@ -443,7 +1006,7 @@ export async function runVisualComputerLoop(
         height: cap.height || callbacks.display.height
       }
 
-      const decision = await decideNextTurn(
+      const turnResult = await decideWithFailover(
         activeGoal,
         plan,
         scratchpad,
@@ -451,8 +1014,14 @@ export async function runVisualComputerLoop(
         appNotes,
         Boolean(callbacks.guideOnly),
         cap.base64Png,
-        cap.mimeType
+        cap.mimeType,
+        {
+          onFailover: (_from, to) => {
+            callbacks.onStepLog?.(`Switching to ${to}…`)
+          }
+        }
       )
+      const decision = turnResult.decision
       if (!decision) {
         return { ok: false, summary: 'Vision model returned no valid plan/action.', screenshots }
       }
@@ -469,7 +1038,9 @@ export async function runVisualComputerLoop(
         }
       }
       if (decision.thought) {
-        console.log(`[DOIT Brain #${turn + 1}] ${decision.thought}`)
+        console.log(
+          `[DOIT Brain #${turn + 1} · ${turnResult.provider}/${turnResult.model} · ${turnResult.latencyMs}ms] ${decision.thought}`
+        )
       }
 
       const batch = extractActionBatch(decision)

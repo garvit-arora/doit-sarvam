@@ -86,9 +86,14 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ snapshot }) =>
                 </select>
               </label>
             </div>
-            <div className="flex items-center justify-between text-[11px] text-white/55 pt-0.5">
-              <span>Screen Vision</span>
-              <span className="font-mono text-white/85">{snapshot?.visionProviderLabel || 'Not configured'}</span>
+            <div className="flex items-center justify-between gap-3 text-[11px] text-white/55 pt-0.5">
+              <span className="shrink-0">Screen Vision</span>
+              <span
+                title={snapshot?.visionProviderLabel || 'Not configured'}
+                className="font-mono text-white/85 truncate text-right"
+              >
+                {snapshot?.visionProviderLabel || 'Not configured'}
+              </span>
             </div>
             <div className="text-[11px] text-white/40 leading-relaxed">
               Developer-managed credentials. Password managers auto-blackout in every frame.

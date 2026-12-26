@@ -2,16 +2,18 @@
 // Never launches a giant dashboard window automatically on startup.
 
 import { app, desktopCapturer, globalShortcut, session } from 'electron'
-import { existsSync, readFileSync } from 'fs'
+import { existsSync, readFileSync, watch, type FSWatcher } from 'fs'
 import { join } from 'path'
 import { DoitWindowManager } from './windows'
 import { createDoitTray, createDoitTrayIcon } from './tray'
 import { DoitRuntime } from './runtime'
 import { shutdownWinWorker, warmupWinWorker } from '../../packages/freefall-adapter/winDesktop'
+import { resetVisionFailoverState } from '../../packages/vision-agent'
 
 // Load local .env into main process environment only (never exposed to renderer)
-function loadDotEnv(): void {
+function loadDotEnv(override = false): string | null {
   const candidates = [join(process.cwd(), '.env'), join(app.getAppPath(), '.env')]
+  let loadedPath: string | null = null
   for (const envPath of candidates) {
     if (!existsSync(envPath)) continue
     try {
@@ -26,14 +28,24 @@ function loadDotEnv(): void {
         if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
           v = v.slice(1, -1)
         }
-        if (k && v && !process.env[k]) process.env[k] = v
+        if (!k) continue
+        if (override) {
+          if (v) process.env[k] = v
+          else delete process.env[k]
+        } else if (v && !process.env[k]) {
+          process.env[k] = v
+        }
       }
+      if (!loadedPath) loadedPath = envPath
     } catch {
       // ignore
     }
   }
+  return loadedPath
 }
-loadDotEnv()
+const activeEnvPath = loadDotEnv(false)
+let envWatcher: FSWatcher | null = null
+let envReloadTimer: NodeJS.Timeout | null = null
 
 const gotLock = app.requestSingleInstanceLock()
 if (!gotLock) {
@@ -107,6 +119,22 @@ app.whenReady().then(() => {
   runtime.registerShortcuts()
   // Pre-warm the persistent Win32 automation worker in the background so first action is instant
   warmupWinWorker()
+
+  // Hot-reload vision keys from .env on save so pasting GROQ_API_KEY / OPENROUTER_API_KEY works immediately
+  if (activeEnvPath) {
+    try {
+      envWatcher = watch(activeEnvPath, () => {
+        if (envReloadTimer) clearTimeout(envReloadTimer)
+        envReloadTimer = setTimeout(() => {
+          loadDotEnv(true)
+          resetVisionFailoverState()
+          runtime?.emitSnapshot()
+        }, 250)
+      })
+    } catch {
+      // ignore watcher errors
+    }
+  }
 })
 
 // Closing windows must NOT terminate the background agent
@@ -115,6 +143,12 @@ app.on('window-all-closed', () => {
 })
 
 app.on('will-quit', () => {
+  if (envReloadTimer) clearTimeout(envReloadTimer)
+  try {
+    envWatcher?.close()
+  } catch {
+    // ignore
+  }
   globalShortcut.unregisterAll()
   shutdownWinWorker()
 })

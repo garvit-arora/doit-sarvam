@@ -17,7 +17,15 @@ import {
   normalizeHotkey,
   splitTextAndControlKeys
 } from '../packages/freefall-adapter/winDesktop.ts'
-import { extractActionBatch } from '../packages/vision-agent/index.ts'
+import {
+  decideWithFailover,
+  extractActionBatch,
+  filterFreeOpenRouterModels,
+  getActiveVisionProviderLabel,
+  getConfiguredVisionSlots,
+  isFreeOpenRouterModel,
+  resetVisionFailoverState
+} from '../packages/vision-agent/index.ts'
 import { matchInstantCommand, resetLastInstantCommand } from '../packages/command-grammar/index.ts'
 import { AdaptiveVad } from '../src/renderer/src/lib/voiceVad.ts'
 
@@ -356,5 +364,173 @@ describe('DOIT Autonomous Personal Execution OS', () => {
     const guideTask = await planResponsibility('show me where the export button is', 'en-IN', 'voice', sarvam, policy, 'drive')
     assert.equal(guideTask.steps[0].tool, 'vision_loop')
     assert.equal(guideTask.steps[0].args.guideOnly, true)
+  })
+
+  it('fails over Gemini ("high demand") -> Groq -> OpenRouter (FREE-ONLY) with 0ms circuit-breaker skip', async () => {
+    resetVisionFailoverState()
+
+    // 1. Verify strict OpenRouter :free-only filter rejects every paid model
+    assert.equal(isFreeOpenRouterModel('openai/gpt-4o'), false)
+    assert.equal(isFreeOpenRouterModel('anthropic/claude-sonnet-4'), false)
+    assert.equal(isFreeOpenRouterModel('google/gemma-4-26b-a4b-it:free'), true)
+    assert.equal(isFreeOpenRouterModel('openrouter/free'), true)
+
+    const env = {
+      GEMINI_API_KEY: 'test-gemini-key-12345',
+      GROQ_API_KEY: 'test-groq-key-12345',
+      OPENROUTER_API_KEY: 'test-openrouter-key-12345',
+      // Deliberately inject paid models to prove DOIT strictly blocks them!
+      OPENROUTER_VISION_MODELS: 'openai/gpt-4o,anthropic/claude-3.5-sonnet,google/gemma-4-26b-a4b-it:free'
+    }
+
+    const slots = getConfiguredVisionSlots(env)
+    const orSlots = slots.filter((s) => s.id === 'openrouter')
+    assert.ok(orSlots.length >= 2)
+    assert.equal(orSlots.every((s) => isFreeOpenRouterModel(s.model)), true)
+    assert.deepEqual(
+      filterFreeOpenRouterModels(['openai/gpt-4o', 'google/gemma-4-26b-a4b-it:free', 'openrouter/free']),
+      ['google/gemma-4-26b-a4b-it:free', 'openrouter/free']
+    )
+    assert.equal(getActiveVisionProviderLabel(env, 100_000), 'Gemini → Groq → OR:free')
+
+    // 2. Gemini returns HTTP 503 "This model is experiencing high demand" -> immediately fails over to Groq
+    const calledUrls: string[] = []
+    let fakeNow = 100_000
+    const mockFetchGeminiBusy: typeof fetch = async (input) => {
+      const url = String(input)
+      calledUrls.push(url)
+      if (url.includes('generativelanguage.googleapis.com')) {
+        return new Response(
+          JSON.stringify({ error: { message: 'This model is experiencing high demand. Please try again later.' } }),
+          { status: 503 }
+        )
+      }
+      if (url.includes('api.groq.com')) {
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    thought: 'Click compose on Gmail',
+                    actions: [{ action: 'click', x: 0.1, y: 0.2, label: 'Click Compose' }]
+                  })
+                }
+              }
+            ]
+          }),
+          { status: 200 }
+        )
+      }
+      throw new Error(`Unexpected URL: ${url}`)
+    }
+
+    const res1 = await decideWithFailover('Open compose', [], {}, [], [], false, 'AAAA', 'image/jpeg', {
+      env,
+      fetchImpl: mockFetchGeminiBusy,
+      nowFn: () => fakeNow
+    })
+    assert.equal(res1.provider, 'groq')
+    assert.equal(res1.model, 'meta-llama/llama-4-scout-17b-16e-instruct')
+    assert.deepEqual(res1.failedOverFrom, ['Gemini'])
+    assert.equal(calledUrls.length, 2)
+    assert.ok(getActiveVisionProviderLabel(env, fakeNow).includes('Groq'))
+
+    // 3. Next frame 5s later: circuit breaker skips Gemini in 0ms and calls Groq directly!
+    calledUrls.length = 0
+    fakeNow += 5_000
+    const res2 = await decideWithFailover('Type subject', [], {}, [], [], false, 'AAAA', 'image/jpeg', {
+      env,
+      fetchImpl: mockFetchGeminiBusy,
+      nowFn: () => fakeNow
+    })
+    assert.equal(res2.provider, 'groq')
+    assert.equal(calledUrls.length, 1)
+    assert.ok(calledUrls[0].includes('api.groq.com'))
+
+    // 4. Now Groq also hits 429 rate-limit -> immediately skips 2nd Groq model and cascades to OpenRouter :free!
+    //    Also simulate first OpenRouter :free model returning 429 -> immediately rolls over to 2nd :free model!
+    calledUrls.length = 0
+    const openRouterModelsTried: string[] = []
+    fakeNow += 2_000
+    const mockFetchGroqBusy: typeof fetch = async (input, init) => {
+      const url = String(input)
+      calledUrls.push(url)
+      if (url.includes('api.groq.com')) {
+        return new Response(JSON.stringify({ error: { message: 'Rate limit reached' } }), { status: 429 })
+      }
+      if (url.includes('openrouter.ai')) {
+        const parsedBody = JSON.parse(String(init?.body || '{}')) as { model?: string }
+        const model = String(parsedBody.model || '')
+        openRouterModelsTried.push(model)
+        assert.equal(isFreeOpenRouterModel(model), true, `Paid OpenRouter model leaked: ${model}`)
+        if (openRouterModelsTried.length === 1) {
+          return new Response(JSON.stringify({ error: { message: 'Provider rate-limited' } }), { status: 429 })
+        }
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: '```json\n{"thought":"Done","actions":[{"action":"done","label":"Finished","answer":"All set"}]}\n```'
+                }
+              }
+            ]
+          }),
+          { status: 200 }
+        )
+      }
+      throw new Error(`Unexpected URL: ${url}`)
+    }
+
+    const res3 = await decideWithFailover('Finish email', [], {}, [], [], false, 'AAAA', 'image/jpeg', {
+      env,
+      fetchImpl: mockFetchGroqBusy,
+      nowFn: () => fakeNow
+    })
+    assert.equal(res3.provider, 'openrouter')
+    assert.equal(isFreeOpenRouterModel(res3.model), true)
+    assert.equal(calledUrls.filter((u) => u.includes('api.groq.com')).length, 1)
+    assert.equal(openRouterModelsTried.length, 2)
+    assert.equal(openRouterModelsTried[0], 'google/gemma-4-26b-a4b-it:free')
+    assert.equal(openRouterModelsTried[1], 'google/gemma-4-31b-it:free')
+
+    // 5. After Gemini's 60s cooldown expires, DOIT automatically recovers back to Gemini!
+    calledUrls.length = 0
+    fakeNow += 65_000
+    const mockFetchGeminiRecovered: typeof fetch = async (input) => {
+      const url = String(input)
+      calledUrls.push(url)
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      thought: 'Gemini recovered',
+                      actions: [{ action: 'done', label: 'Recovered', answer: 'Back on Gemini' }]
+                    })
+                  }
+                ]
+              }
+            }
+          ]
+        }),
+        { status: 200 }
+      )
+    }
+
+    const res4 = await decideWithFailover('Check recovery', [], {}, [], [], false, 'AAAA', 'image/jpeg', {
+      env,
+      fetchImpl: mockFetchGeminiRecovered,
+      nowFn: () => fakeNow
+    })
+    assert.equal(res4.provider, 'gemini')
+    assert.equal(calledUrls.length, 1)
+    assert.ok(calledUrls[0].includes('generativelanguage.googleapis.com'))
+
+    resetVisionFailoverState()
   })
 })
