@@ -3,6 +3,9 @@
 // instead of cold-spawning powershell.exe + Add-Type on every action (~15x-40x faster).
 
 import { spawn, type ChildProcessWithoutNullStreams } from 'child_process'
+import { writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
 import type { CursorSpeed } from '../shared/types'
 
 export interface WinActionResult {
@@ -77,6 +80,7 @@ using System.Text;
 using System.Runtime.InteropServices;
 public struct DOIT_POINT { public int X; public int Y; }
 public struct DOIT_RECT { public int Left; public int Top; public int Right; public int Bottom; }
+public struct DOIT_MARGINS { public int Left; public int Right; public int Top; public int Bottom; }
 public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 public class DoitNative {
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
@@ -95,6 +99,7 @@ public class DoitNative {
   [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
   [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+  [DllImport("dwmapi.dll")] public static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref DOIT_MARGINS margins);
 }
 "@
 $ws = New-Object -ComObject WScript.Shell
@@ -160,21 +165,24 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       }
       'strip_frame' {
         $hwnd = [IntPtr][Int64]$req.hwnd
-        # Clear WS_CAPTION (0x00C00000), WS_THICKFRAME (0x00040000), WS_BORDER (0x00800000), WS_DLGFRAME (0x00400000)
+        # Clear WS_CAPTION (0x00C00000), WS_THICKFRAME (0x00040000), WS_SYSMENU (0x00080000), WS_BORDER (0x00800000), WS_DLGFRAME (0x00400000)
         $GWL_STYLE = -16
         $style = [DoitNative]::GetWindowLong($hwnd, $GWL_STYLE)
-        $newStyle = $style -band (-bnot 0x00C40000)
+        $newStyle = ($style -band (-bnot 0x00CC0000)) -bor ([int]-2147483648)
         [DoitNative]::SetWindowLong($hwnd, $GWL_STYLE, $newStyle) | Out-Null
-        # Clear DWM border (34 = DWMWA_BORDER_COLOR, 0xFFFFFFFE = DWMWA_COLOR_NONE)
+        # Zero out DWM non-client margins so Windows 11 DWM never paints a white caption strip on blur
+        $m = New-Object DOIT_MARGINS
+        $m.Left = 0; $m.Right = 0; $m.Top = 0; $m.Bottom = 0
+        [DoitNative]::DwmExtendFrameIntoClientArea($hwnd, [ref]$m) | Out-Null
+        # Clear DWM border (34 = DWMWA_BORDER_COLOR, -2 = DWMWA_COLOR_NONE) & caption color (35)
         $none = -2
         [DoitNative]::DwmSetWindowAttribute($hwnd, 34, [ref]$none, 4) | Out-Null
-        # Clear DWM caption color (35 = DWMWA_CAPTION_COLOR)
         [DoitNative]::DwmSetWindowAttribute($hwnd, 35, [ref]$none, 4) | Out-Null
         # Disable rounded frame corners (33 = DWMWA_WINDOW_CORNER_PREFERENCE, 1 = DWMWCP_DONOTROUND)
         $noRound = 1
         [DoitNative]::DwmSetWindowAttribute($hwnd, 33, [ref]$noRound, 4) | Out-Null
-        # Force DWM frame recalculation (SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED)
-        [DoitNative]::SetWindowPos($hwnd, [IntPtr]::Zero, 0, 0, 0, 0, 0x0027) | Out-Null
+        # Force DWM frame recalculation (SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED | SWP_NOACTIVATE)
+        [DoitNative]::SetWindowPos($hwnd, [IntPtr]::Zero, 0, 0, 0, 0, 0x0037) | Out-Null
       }
       'cursor_pos' {
         $p = New-Object DOIT_POINT
@@ -259,36 +267,39 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         $bmp = New-Object System.Drawing.Bitmap($bounds.Width, $bounds.Height)
         $g = [System.Drawing.Graphics]::FromImage($bmp)
         $g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
-        # Freefall v0.3.1 Privacy Shield: auto-blackout visible password manager windows before encoding!
+        # Freefall v0.3.1 Privacy Shield: fast pre-check before EnumWindows (~15ms vs ~700ms when no vault is open!)
         $pmPattern = '(?i)(1password|bitwarden|keepass|dashlane|lastpass|nordpass|proton\s*pass|enpass|roboform|windows\s+security)'
         $blackoutCount = 0
         try {
-          $cb = [EnumWindowsProc]{
-            param($hw, $lp)
-            if (-not [DoitNative]::IsWindowVisible($hw)) { return $true }
-            $sbTitle = New-Object System.Text.StringBuilder 256
-            [DoitNative]::GetWindowText($hw, $sbTitle, 256) | Out-Null
-            $tStr = $sbTitle.ToString()
-            $wPid = 0
-            [DoitNative]::GetWindowThreadProcessId($hw, [ref]$wPid) | Out-Null
-            $pStr = ''
-            try { $pStr = (Get-Process -Id $wPid -ErrorAction SilentlyContinue).ProcessName } catch {}
-            if (($tStr -match $pmPattern) -or ($pStr -match $pmPattern)) {
-              $rc = New-Object DOIT_RECT
-              if ([DoitNative]::GetWindowRect($hw, [ref]$rc)) {
-                $rx = $rc.Left - $bounds.X
-                $ry = $rc.Top - $bounds.Y
-                $rw = $rc.Right - $rc.Left
-                $rh = $rc.Bottom - $rc.Top
-                if ($rw -gt 10 -and $rh -gt 10) {
-                  $g.FillRectangle([System.Drawing.Brushes]::Black, $rx, $ry, $rw, $rh)
-                  $script:blackoutCount++
+          $pmPids = @{}
+          foreach ($pr in (Get-Process -ErrorAction SilentlyContinue)) {
+            if (($pr.ProcessName -match $pmPattern) -or ($pr.MainWindowTitle -match $pmPattern)) {
+              $pmPids[$pr.Id] = $true
+            }
+          }
+          if ($pmPids.Count -gt 0) {
+            $cb = [EnumWindowsProc]{
+              param($hw, $lp)
+              if (-not [DoitNative]::IsWindowVisible($hw)) { return $true }
+              $wPid = 0
+              [DoitNative]::GetWindowThreadProcessId($hw, [ref]$wPid) | Out-Null
+              if ($pmPids.ContainsKey([int]$wPid)) {
+                $rc = New-Object DOIT_RECT
+                if ([DoitNative]::GetWindowRect($hw, [ref]$rc)) {
+                  $rx = $rc.Left - $bounds.X
+                  $ry = $rc.Top - $bounds.Y
+                  $rw = $rc.Right - $rc.Left
+                  $rh = $rc.Bottom - $rc.Top
+                  if ($rw -gt 10 -and $rh -gt 10) {
+                    $g.FillRectangle([System.Drawing.Brushes]::Black, $rx, $ry, $rw, $rh)
+                    $script:blackoutCount++
+                  }
                 }
               }
+              return $true
             }
-            return $true
+            [DoitNative]::EnumWindows($cb, [IntPtr]::Zero) | Out-Null
           }
-          [DoitNative]::EnumWindows($cb, [IntPtr]::Zero) | Out-Null
         } catch {}
         $outBmp = $bmp
         $maxW = [int]($req.maxWidth)
@@ -354,10 +365,12 @@ class WinAutomationWorker {
     }
 
     this.readyPromise = new Promise<void>((resolveReady, rejectReady) => {
-      const encoded = Buffer.from(WORKER_SCRIPT, 'utf16le').toString('base64')
+      // Write worker script to a temp .ps1 file instead of -EncodedCommand so Windows NEVER hits ENAMETOOLONG!
+      const scriptPath = join(tmpdir(), 'doit-win-worker.ps1')
+      writeFileSync(scriptPath, WORKER_SCRIPT, 'utf8')
       const proc = spawn(
         'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-STA', '-EncodedCommand', encoded],
+        ['-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-File', scriptPath],
         { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }
       )
       this.proc = proc
