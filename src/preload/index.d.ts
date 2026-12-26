@@ -19,6 +19,8 @@ export interface DoitAPI {
   startRealtimeListen?: () => Promise<{ ok: boolean; live: boolean }>
   stopRealtimeListen?: () => Promise<boolean>
   sttChunk?: (audio: string) => void
+  setSpeakReplies?: (enabled: boolean) => Promise<boolean>
+  stopSpeak?: () => Promise<boolean>
   onSttEvent?: (
     cb: (payload: { type: 'partial' | 'final' | 'speech' | 'offline'; text?: string }) => void
   ) => () => void
@@ -51,6 +53,10 @@ export interface DoitAPI {
   setOnboardingDemo?: (active: boolean) => Promise<boolean>
   onSnapshot: (cb: (snap: RuntimeSnapshot) => void) => () => void
   onSpeakAudio?: (cb: (payload: { audioBase64: string; mimeType: string; text: string }) => void) => () => void
+  onSpeakPcmStart?: (cb: (payload: { id: number; sampleRate: number; text: string }) => void) => () => void
+  onSpeakPcmChunk?: (cb: (payload: { id: number; pcmBase64: string }) => void) => () => void
+  onSpeakPcmEnd?: (cb: (payload: { id: number }) => void) => () => void
+  onSpeakStop?: (cb: (payload: { id: number }) => void) => () => void
 }
 
 declare global {

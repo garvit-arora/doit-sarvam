@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { ArrowUp, Check, Mic, Settings, X } from 'lucide-react'
+import { ArrowUp, Check, Mic, Settings, Square, X } from 'lucide-react'
 import { HoverTip } from '../components/HoverTip'
 import type { ExecutionMode, RuntimeSnapshot } from '../../../../packages/shared/types'
 
@@ -86,6 +86,16 @@ export const TrayPopover: React.FC<TrayPopoverProps> = ({ snapshot }) => {
               <HoverTip label="Send">
                 <button type="submit" className="doit-press doit-send w-[30px] h-[30px] rounded-full flex items-center justify-center cursor-pointer">
                   <ArrowUp className="w-[15px] h-[15px]" />
+                </button>
+              </HoverTip>
+            ) : snapshot?.micActive ? (
+              <HoverTip label="Stop listening">
+                <button
+                  type="button"
+                  onClick={() => window.DOIT?.stopAll()}
+                  className="doit-press w-[28px] h-[28px] rounded-full flex items-center justify-center bg-white/[0.10] text-white hover:bg-white/[0.16] cursor-pointer"
+                >
+                  <Square className="w-[11px] h-[11px] fill-current" />
                 </button>
               </HoverTip>
             ) : (

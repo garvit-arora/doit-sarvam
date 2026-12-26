@@ -10,6 +10,9 @@ import { DoitRuntime } from './runtime'
 import { shutdownWinWorker, warmupWinWorker } from '../../packages/freefall-adapter/winDesktop'
 import { resetVisionFailoverState } from '../../packages/vision-agent'
 
+app.commandLine.appendSwitch('disable-renderer-backgrounding')
+app.commandLine.appendSwitch('disable-background-timer-throttling')
+
 // Load local .env into main process environment only (never exposed to renderer)
 function loadDotEnv(override = false): string | null {
   const candidates = [
@@ -49,8 +52,23 @@ function loadDotEnv(override = false): string | null {
   return loadedPath
 }
 
+function preferLiveGateway(): void {
+  if ((process.env.DOIT_USE_GATEWAY || '').trim() !== '1') return
+  delete process.env.SARVAM_API_KEY
+  delete process.env.AZURE_OPENAI_API_KEY
+  delete process.env.GEMINI_API_KEY
+  delete process.env.GROQ_API_KEY
+  delete process.env.OPENROUTER_API_KEY
+  if (!(process.env.DOIT_GATEWAY_URL || '').trim()) {
+    process.env.DOIT_GATEWAY_URL = 'https://doit-gateway.onrender.com'
+  }
+}
+
 function loadGatewayConfig(): void {
-  if ((process.env.DOIT_GATEWAY_URL || '').trim()) return
+  if ((process.env.DOIT_GATEWAY_URL || '').trim()) {
+    preferLiveGateway()
+    return
+  }
   const baked = 'https://doit-gateway.onrender.com'
   const candidates = [
     join(process.cwd(), 'doit-gateway.json'),
@@ -65,6 +83,7 @@ function loadGatewayConfig(): void {
       const url = (data.url || '').trim()
       if (url) {
         process.env.DOIT_GATEWAY_URL = url
+        preferLiveGateway()
         return
       }
     } catch {
@@ -72,6 +91,7 @@ function loadGatewayConfig(): void {
     }
   }
   process.env.DOIT_GATEWAY_URL = baked
+  preferLiveGateway()
 }
 const activeEnvPath = loadDotEnv(true)
 loadGatewayConfig()

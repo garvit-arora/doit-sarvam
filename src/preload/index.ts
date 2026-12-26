@@ -11,6 +11,8 @@ const api = {
   startRealtimeListen: () => ipcRenderer.invoke('doit:startRealtimeListen'),
   stopRealtimeListen: () => ipcRenderer.invoke('doit:stopRealtimeListen'),
   sttChunk: (audio: string) => ipcRenderer.send('doit:sttChunk', audio),
+  setSpeakReplies: (enabled: boolean) => ipcRenderer.invoke('doit:setSpeakReplies', enabled),
+  stopSpeak: () => ipcRenderer.invoke('doit:stopSpeak'),
   replyApproval: (approvalId: string, approved: boolean, value?: string) =>
     ipcRenderer.invoke('doit:replyApproval', approvalId, approved, value),
   setSpeakingState: (speaking: boolean) => ipcRenderer.invoke('doit:setSpeakingState', speaking),
@@ -61,6 +63,29 @@ const api = {
     ) => cb(payload)
     ipcRenderer.on('doit:speakAudio', listener)
     return () => ipcRenderer.removeListener('doit:speakAudio', listener)
+  },
+  onSpeakPcmStart: (cb: (payload: { id: number; sampleRate: number; text: string }) => void) => {
+    const listener = (
+      _: Electron.IpcRendererEvent,
+      payload: { id: number; sampleRate: number; text: string }
+    ) => cb(payload)
+    ipcRenderer.on('doit:speakPcmStart', listener)
+    return () => ipcRenderer.removeListener('doit:speakPcmStart', listener)
+  },
+  onSpeakPcmChunk: (cb: (payload: { id: number; pcmBase64: string }) => void) => {
+    const listener = (_: Electron.IpcRendererEvent, payload: { id: number; pcmBase64: string }) => cb(payload)
+    ipcRenderer.on('doit:speakPcmChunk', listener)
+    return () => ipcRenderer.removeListener('doit:speakPcmChunk', listener)
+  },
+  onSpeakPcmEnd: (cb: (payload: { id: number }) => void) => {
+    const listener = (_: Electron.IpcRendererEvent, payload: { id: number }) => cb(payload)
+    ipcRenderer.on('doit:speakPcmEnd', listener)
+    return () => ipcRenderer.removeListener('doit:speakPcmEnd', listener)
+  },
+  onSpeakStop: (cb: (payload: { id: number }) => void) => {
+    const listener = (_: Electron.IpcRendererEvent, payload: { id: number }) => cb(payload)
+    ipcRenderer.on('doit:speakStop', listener)
+    return () => ipcRenderer.removeListener('doit:speakStop', listener)
   }
 }
 

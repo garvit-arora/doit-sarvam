@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Mic, X, ArrowUp, Search } from 'lucide-react'
+import { Mic, X, ArrowUp, Search, Square } from 'lucide-react'
 import { HoverTip } from '../components/HoverTip'
 import { AskCard } from '../components/AskCard'
 import { OnboardingCard } from '../components/OnboardingCard'
@@ -13,6 +13,7 @@ import squirtleGif from '../assets/pokemon/squirtle.gif'
 import lucarioGif from '../assets/pokemon/lucario.gif'
 import snorlaxGif from '../assets/pokemon/snorlax.gif'
 import { AdaptiveVad, analyzeFrequencyBins } from '../lib/voiceVad'
+import { PcmTtsPlayer, base64ToBytes } from '../lib/ttsPlayer'
 import { looksUnfinishedUtterance } from '../../../../packages/shared/voiceTurn'
 import {
   downsampleFloat32To16k,
@@ -264,6 +265,55 @@ function readStackPos(): StackPos {
 export const MIC_DEVICE_KEY = 'doit_mic_device_v1'
 export const SPEAK_REPLIES_KEY = 'doit_speak_replies_v1'
 
+const WAVE_BARS = 16
+const IDLE_BANDS = Array.from({ length: WAVE_BARS }, () => 0.06)
+
+function speechBands(bins: Uint8Array): number[] {
+  const usable = Math.max(WAVE_BARS, Math.floor(bins.length * 0.58))
+  const size = Math.max(1, Math.floor(usable / WAVE_BARS))
+  return Array.from({ length: WAVE_BARS }, (_, i) => {
+    let sum = 0
+    for (let j = 0; j < size; j++) sum += bins[i * size + j] || 0
+    return Math.min(1, sum / size / 210)
+  })
+}
+
+function SpeechWave({
+  bands,
+  amp,
+  active,
+  listening,
+  mirror
+}: {
+  bands: number[]
+  amp: number
+  active: boolean
+  listening?: boolean
+  mirror?: boolean
+}) {
+  const levels = bands.length === WAVE_BARS ? bands : IDLE_BANDS
+  const quiet = Boolean(listening) && amp < 0.1
+  return (
+    <div
+      className={`doit-speech-wave${mirror ? ' is-mirror' : ''}${quiet ? ' is-listening' : ''}`}
+      aria-hidden="true"
+    >
+      {levels.map((band, i) => {
+        const towardSprite = mirror ? i / (WAVE_BARS - 1) : 1 - i / (WAVE_BARS - 1)
+        const envelope = 0.28 + towardSprite * 0.72
+        const live = active ? Math.max(0.08, band * 0.7 + amp * 0.55) : 0.1
+        const height = Math.max(4, Math.round((4 + live * envelope * 36) * 10) / 10)
+        return (
+          <span
+            key={i}
+            style={quiet ? { animationDelay: `${(mirror ? WAVE_BARS - 1 - i : i) * 42}ms` } : { height }}
+          />
+        )
+      })}
+    </div>
+  )
+}
+
 export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
   const [command, setCommand] = useState('')
   const [showVoiceTip, setShowVoiceTip] = useState(() => !localStorage.getItem(VOICE_TIP_KEY))
@@ -290,6 +340,7 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
   const liveTranscriptRef = useRef('')
   const [isSpeaking, setIsSpeaking] = useState(false)
   const [amp, setAmp] = useState(0)
+  const [waveBands, setWaveBands] = useState<number[]>(IDLE_BANDS)
   const [docked, setDocked] = useState(true)
   const [ballOpening, setBallOpening] = useState(false)
   const [ballHovered, setBallHovered] = useState(false)
@@ -315,16 +366,46 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
   continuousRef.current = continuous
   const ttsAudioRef = useRef<HTMLAudioElement | null>(null)
   const ttsPlayingUntilRef = useRef<number>(0)
+  const ttsPlayerRef = useRef(new PcmTtsPlayer())
+  const ttsPlayIdRef = useRef(0)
 
-  // Play live Bulbul v3 spoken replies whenever DOIT responds — with echo-guard timestamp so DOIT never interrupts itself!
+  const stopLocalSpeech = () => {
+    ttsPlayerRef.current.stop()
+    ttsAudioRef.current?.pause()
+    ttsAudioRef.current = null
+    ttsPlayingUntilRef.current = 0
+  }
+
+  // Stream Bulbul PCM as it arrives, and keep the REST WAV path as a fallback.
   useEffect(() => {
-    const unsub = window.DOIT?.onSpeakAudio?.(({ audioBase64, mimeType }) => {
+    void window.DOIT?.setSpeakReplies?.(localStorage.getItem(SPEAK_REPLIES_KEY) !== '0')
+    const player = ttsPlayerRef.current
+    const unsubStart = window.DOIT?.onSpeakPcmStart?.(({ id, sampleRate }) => {
+      if (localStorage.getItem(SPEAK_REPLIES_KEY) === '0') return
+      ttsPlayIdRef.current = id
+      ttsAudioRef.current?.pause()
+      ttsAudioRef.current = null
+      void player.start(sampleRate, id)
+      ttsPlayingUntilRef.current = performance.now() + 400
+    })
+    const unsubChunk = window.DOIT?.onSpeakPcmChunk?.(({ id, pcmBase64 }) => {
+      if (id !== ttsPlayIdRef.current) return
+      void player.push(base64ToBytes(pcmBase64), id).then(() => {
+        ttsPlayingUntilRef.current = Math.max(ttsPlayingUntilRef.current, player.playingUntil)
+      })
+    })
+    const unsubEnd = window.DOIT?.onSpeakPcmEnd?.(({ id }) => {
+      if (id !== ttsPlayIdRef.current) return
+      player.finish(id)
+      ttsPlayingUntilRef.current = Math.max(performance.now() + 340, player.playingUntil)
+    })
+    const unsubStop = window.DOIT?.onSpeakStop?.(() => {
+      stopLocalSpeech()
+    })
+    const unsubWav = window.DOIT?.onSpeakAudio?.(({ audioBase64, mimeType }) => {
       try {
         if (localStorage.getItem(SPEAK_REPLIES_KEY) === '0') return
-        if (ttsAudioRef.current) {
-          ttsAudioRef.current.pause()
-          ttsAudioRef.current = null
-        }
+        stopLocalSpeech()
         const audio = new Audio(`data:${mimeType || 'audio/wav'};base64,${audioBase64}`)
         ttsAudioRef.current = audio
         ttsPlayingUntilRef.current = performance.now() + 15000
@@ -344,9 +425,12 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
       }
     })
     return () => {
-      unsub?.()
-      ttsAudioRef.current?.pause()
-      ttsPlayingUntilRef.current = 0
+      unsubStart?.()
+      unsubChunk?.()
+      unsubEnd?.()
+      unsubStop?.()
+      unsubWav?.()
+      stopLocalSpeech()
     }
   }, [])
 
@@ -615,6 +699,7 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
     if (!voiceSessionActive) {
       setIsSpeaking(false)
       setAmp(0)
+      setWaveBands(IDLE_BANDS)
       setLiveTranscript('')
       if (rafRef.current) cancelAnimationFrame(rafRef.current)
       if (vadTimerRef.current) window.clearInterval(vadTimerRef.current)
@@ -815,7 +900,8 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
           const pcm16 = downsampleFloat32To16k(ev.inputBuffer.getChannelData(0), ctx.sampleRate)
           if (pcm16.length === 0) return
 
-          const ttsActiveNow = performance.now() < ttsPlayingUntilRef.current
+          const ttsActiveNow =
+            performance.now() < Math.max(ttsPlayingUntilRef.current, ttsPlayerRef.current.playingUntil)
           const sendSilence = ttsActiveNow && !capturingSpeech
           pushStreamPcm(sendSilence ? new Int16Array(pcm16.length) : pcm16)
 
@@ -842,23 +928,27 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
 
         const tick = () => {
           if (cancelled) return
+          if (ctx.state !== 'running') void ctx.resume()
           const now = performance.now()
           analyser.getByteFrequencyData(bins)
           const { rms, speechBandRatio } = analyzeFrequencyBins(bins, ctx.sampleRate, analyser.fftSize)
 
           // While DOIT itself is speaking (Bulbul v3), guard against self-echo triggering false interrupts!
-          const ttsActive = now < ttsPlayingUntilRef.current
+          const ttsActive = now < Math.max(ttsPlayingUntilRef.current, ttsPlayerRef.current.playingUntil)
           if (ttsActive && !capturingSpeech) {
             setAmp(Math.min(1, rms * 4))
+            setWaveBands(speechBands(bins))
             // Allow deliberate user barge-in ONLY on sustained loud close-mic speech
             const bargeThreshold = Math.max(0.12, vad.getNoiseFloor() * 4.5)
             if (rms >= bargeThreshold && speechBandRatio >= 0.45) {
               if (bargeInSince === 0) bargeInSince = now
               if (now - bargeInSince >= 260) {
                 bargeInSince = 0
+                ttsPlayerRef.current.stop()
                 ttsAudioRef.current?.pause()
                 ttsAudioRef.current = null
                 ttsPlayingUntilRef.current = 0
+                void window.DOIT?.stopSpeak?.()
                 // Immediately begin capturing the user's interruption with pre-roll intact!
                 capturingSpeech = true
                 activeChunks = [...preRollChunks]
@@ -877,6 +967,7 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
           vad.setThinkingHold(looksUnfinishedUtterance(liveTranscriptRef.current))
           const out = vad.processFrame(rms, speechBandRatio, now)
           setAmp(Math.min(1, out.rms * 9))
+          setWaveBands(speechBands(bins))
 
           if (capturingSpeech && out.rms > speechPeakRms) {
             speechPeakRms = out.rms
@@ -1005,11 +1096,24 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
     setVoiceSessionActive(false)
     setPendingWork(false)
     sawWorkRef.current = false
-    ttsAudioRef.current?.pause()
-    ttsAudioRef.current = null
+    stopLocalSpeech()
     setIsSpeaking(false)
     setLiveTranscript('')
     window.DOIT?.stopAll()
+  }
+
+  const dockToBall = () => {
+    setShowVoiceTip(false)
+    if (voiceSessionActive || isListening || isSpeaking) {
+      setVoiceSessionActive(false)
+      setPendingWork(false)
+      sawWorkRef.current = false
+      stopLocalSpeech()
+      setIsSpeaking(false)
+      setLiveTranscript('')
+      window.DOIT?.stopAll()
+    }
+    setDocked(true)
   }
 
   const handlePeekClick = () => {
@@ -1127,65 +1231,6 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
             <PokeballMark size={50} opening={ballOpening} speaking={false} />
           </button>
         </div>
-      ) : !showOnboarding && (voiceSessionActive || isListening) && !isWorking && state !== 'awaiting' ? (
-        /* CONTINUOUS VOICE SESSION: ONLY the animated Pokemon stays on screen continuously (never flashes prompt bar!) */
-        <div
-          data-interactive="true"
-          onPointerDown={startPointerDrag}
-          className={`flex flex-col ${stackAlign} justify-center pt-2 gap-1.5 cursor-grab active:cursor-grabbing`}
-        >
-          <div className="relative w-[88px] h-[88px] flex items-center justify-center">
-            <span className="listen-ring absolute w-[78px] h-[78px] rounded-full border border-white/25 pointer-events-none" />
-            {isSpeaking && (
-              <>
-                <span
-                  className="absolute rounded-full border-2 pointer-events-none transition-all duration-75"
-                  style={{
-                    width: `${56 + Math.round(amp * 28)}px`,
-                    height: `${56 + Math.round(amp * 28)}px`,
-                    borderColor: `rgba(255, 255, 255, ${0.28 + amp * 0.35})`
-                  }}
-                />
-                <span
-                  className="absolute rounded-full border pointer-events-none transition-all duration-75"
-                  style={{
-                    width: `${74 + Math.round(amp * 34)}px`,
-                    height: `${74 + Math.round(amp * 34)}px`,
-                    borderColor: `rgba(255, 255, 255, ${0.16 + amp * 0.22})`
-                  }}
-                />
-              </>
-            )}
-            <HoverTip label="Click to stop listening" side="left">
-            <button
-              type="button"
-              onClick={handleStop}
-              className="relative cursor-pointer bg-transparent border-0 p-0 transition-transform hover:scale-110"
-            >
-              <img
-                src={buddy.src}
-                alt={buddy.name}
-                draggable={false}
-                className={`w-[68px] h-[68px] object-contain pointer-events-none ${
-                  isWorking ? 'pokemon-work' : 'pokemon-float'
-                }`}
-                style={{
-                  imageRendering: 'pixelated',
-                  filter: logoIsBlue ? 'drop-shadow(0 0 10px rgba(255,255,255,0.28))' : 'none',
-                  transition: 'filter 240ms ease'
-                }}
-              />
-            </button>
-            </HoverTip>
-          </div>
-
-          {liveTranscript && !isWorking && (
-            <div className="doit-glass doit-listen-chip px-3.5 py-2 rounded-[14px] text-[12.5px] font-medium text-white max-w-[400px] leading-snug">
-              {liveTranscript}
-            </div>
-          )}
-
-        </div>
       ) : showOnboarding ? null : (
         /* OPENED STATE: Pokemon pops out asking what work it can help with + Control computer pill right below */
         <div className={`relative flex flex-col ${stackAlign} gap-2 doit-stack`}>
@@ -1196,8 +1241,20 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
             <div
               className="doit-glass rounded-[14px] px-3 py-2 text-[12.5px] font-medium text-white"
             >
-              {state === 'awaiting' ? 'Need a quick detail' : 'What work can I help with?'}
+              {state === 'awaiting'
+                ? 'Need a quick detail'
+                : voiceSessionActive || isListening
+                  ? 'Listening…'
+                  : 'What work can I help with?'}
             </div>
+            {(voiceSessionActive || isListening || isSpeaking) && (
+              <SpeechWave
+                bands={waveBands}
+                amp={amp}
+                active={isSpeaking || voiceSessionActive || isListening}
+                listening={voiceSessionActive || isListening}
+              />
+            )}
             <HoverTip label="Change buddy and settings" side={stackEdge === 'left' ? 'top' : 'left'}>
             <button
               type="button"
@@ -1214,7 +1271,7 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
                 src={buddy.src}
                 alt={buddy.name}
                 draggable={false}
-                className={`w-[54px] h-[54px] object-contain ${isWorking ? 'pokemon-work' : 'pokemon-float'}`}
+                className={`${voiceSessionActive || isListening ? 'w-[62px] h-[62px]' : 'w-[54px] h-[54px]'} object-contain ${isWorking ? 'pokemon-work' : 'pokemon-float'}`}
                 style={{
                   imageRendering: 'pixelated',
                   filter: logoIsBlue ? 'drop-shadow(0 0 10px rgba(255,255,255,0.28))' : 'none'
@@ -1222,7 +1279,22 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
               />
             </button>
             </HoverTip>
+            {(voiceSessionActive || isListening || isSpeaking) && (
+              <SpeechWave
+                bands={waveBands}
+                amp={amp}
+                active={isSpeaking || voiceSessionActive || isListening}
+                listening={voiceSessionActive || isListening}
+                mirror
+              />
+            )}
           </div>
+
+          {liveTranscript && !isWorking && (voiceSessionActive || isListening) && (
+            <div className="doit-glass doit-listen-chip px-3.5 py-2 rounded-[14px] text-[12.5px] font-medium text-white max-w-[400px] leading-snug">
+              {liveTranscript}
+            </div>
+          )}
 
           <div className="relative" data-interactive="true">
             <form
@@ -1271,6 +1343,16 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
                     <ArrowUp className="w-[15px] h-[15px]" />
                   </button>
                 </HoverTip>
+              ) : voiceSessionActive || isListening ? (
+                <HoverTip label="Stop listening">
+                  <button
+                    type="button"
+                    onClick={handleStop}
+                    className="doit-press w-[28px] h-[28px] rounded-full flex items-center justify-center bg-white/[0.10] text-white hover:bg-white/[0.16] cursor-pointer shrink-0"
+                  >
+                    <Square className="w-[11px] h-[11px] fill-current" />
+                  </button>
+                </HoverTip>
               ) : (
                 <HoverTip label="Voice input">
                   <button
@@ -1285,10 +1367,7 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
               <HoverTip label="Dock to ball">
                 <button
                   type="button"
-                  onClick={() => {
-                    setShowVoiceTip(false)
-                    setDocked(true)
-                  }}
+                  onClick={dockToBall}
                   className="doit-press w-[26px] h-[26px] rounded-full flex items-center justify-center text-white/40 hover:text-white hover:bg-white/[0.08] cursor-pointer shrink-0"
                 >
                   <X className="w-[12px] h-[12px]" />
@@ -1359,6 +1438,8 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
                 const next = !speakReplies
                 setSpeakReplies(next)
                 localStorage.setItem(SPEAK_REPLIES_KEY, next ? '1' : '0')
+                void window.DOIT?.setSpeakReplies?.(next)
+                if (!next) stopLocalSpeech()
               }}
               onSpeak={() => {
                 setVoiceSessionActive(true)
@@ -1436,7 +1517,8 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
             type="button"
             onClick={() => {
               setContextMenuOpen(false)
-              setDocked(!docked)
+              if (docked) setDocked(false)
+              else dockToBall()
             }}
             className="w-full px-3 py-1.5 rounded-[10px] text-left text-[12.5px] font-medium text-white hover:bg-white/[0.10] transition-colors cursor-pointer"
           >

@@ -3,7 +3,12 @@ import assert from 'node:assert/strict'
 import { PolicyEngine } from '../packages/policy-engine/index.ts'
 import { selectExecutionRoute } from '../packages/tool-router/index.ts'
 import { FreefallAdapter, VERIFIED_FREEFALL_MCP_TOOLS } from '../packages/freefall-adapter/index.ts'
-import { SarvamProvider } from '../packages/sarvam-provider/index.ts'
+import {
+  SarvamProvider,
+  buildTtsPayload,
+  speakerForTts,
+  ttsStreamEndpoint
+} from '../packages/sarvam-provider/index.ts'
 import { createGateway } from '../apps/gateway/src/server.ts'
 import { getGatewayToken } from '../packages/gateway-client/index.ts'
 import {
@@ -110,7 +115,16 @@ describe('DOIT Autonomous Personal Execution OS', () => {
     const sarvam = new SarvamProvider({ apiKey: '' })
     assert.equal(sarvam.config.chatModel, 'sarvam-105b-conversations')
     assert.equal(sarvam.config.sttModel, 'saaras:v4')
-    assert.equal(sarvam.config.ttsModel, 'bulbul:v3')
+    assert.equal(sarvam.config.ttsModel, 'bulbul:v4-flash')
+    assert.equal(speakerForTts('bulbul:v4-flash', 'en-IN'), 'shubh_enhi_companion')
+    assert.equal(speakerForTts('bulbul:v3', 'hi-IN'), 'shubh')
+    const streamBody = buildTtsPayload('Opened Chrome.', { language: 'en-IN', model: 'bulbul:v4-flash' }, true)
+    assert.equal(streamBody.text, 'Opened Chrome.')
+    assert.equal(streamBody.language_code, 'en-IN')
+    assert.equal(streamBody.output_audio_codec, 'linear16')
+    assert.equal(streamBody.speech_sample_rate, 24000)
+    assert.equal(streamBody.enable_preprocessing, false)
+    assert.equal(ttsStreamEndpoint('https://doit-gateway.onrender.com', true), 'https://doit-gateway.onrender.com/v1/tts/stream')
     assert.equal(sarvam.getConnectionState(), 'offline-demo')
   })
 
@@ -855,6 +869,12 @@ describe('DOIT Autonomous Personal Execution OS', () => {
         if (url.includes('/v2/chat/completions')) {
           return new Response(JSON.stringify({ choices: [{ message: { content: 'Namaste' } }] }), { status: 200 })
         }
+        if (url.includes('/text-to-speech/stream')) {
+          return new Response(Buffer.from([0, 1, 2, 3]), {
+            status: 200,
+            headers: { 'content-type': 'audio/pcm' }
+          })
+        }
         if (url.includes('example.openai.azure.com')) {
           const body = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>
           assert.equal('temperature' in body, false)
@@ -905,6 +925,25 @@ describe('DOIT Autonomous Personal Execution OS', () => {
       })
       assert.equal(vision.status, 200)
       assert.equal(seen[1]?.key, 'azure-master-key')
+
+      const ttsStream = await fetch(`${base}/v1/tts/stream`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          text: 'Opened Chrome.',
+          language_code: 'en-IN',
+          model: 'bulbul:v4-flash',
+          speaker: 'shubh_enhi_companion',
+          output_audio_codec: 'linear16',
+          speech_sample_rate: 24000
+        })
+      })
+      assert.equal(ttsStream.status, 200)
+      assert.equal(ttsStream.headers.get('content-type'), 'audio/pcm')
+      const pcm = Buffer.from(await ttsStream.arrayBuffer())
+      assert.equal(pcm.length, 4)
+      assert.equal(seen[2]?.key, 'sarvam-master-key')
+      assert.match(seen[2]?.url || '', /\/text-to-speech\/stream$/)
     } finally {
       await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())))
     }

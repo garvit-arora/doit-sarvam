@@ -96,6 +96,7 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ snapshot }) =>
                 onChange={(val) => {
                   setSpeakReplies(val)
                   localStorage.setItem(SPEAK_REPLIES_KEY, val ? '1' : '0')
+                  void window.DOIT?.setSpeakReplies?.(val)
                 }}
               />
               <div className="doit-setting-block">
@@ -226,12 +227,12 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ snapshot }) =>
               <div className="doit-setting-block">
                 <div className="doit-setting-label mb-2">Voice</div>
                 <select
-                  value={snapshot?.modelConfig?.ttsModel || 'bulbul:v3'}
+                  value={snapshot?.modelConfig?.ttsModel || 'bulbul:v4-flash'}
                   onChange={(e) => window.DOIT?.updateModelConfig({ ttsModel: e.target.value })}
                   className="doit-field w-full"
                 >
-                  <option value="bulbul:v3">Clear</option>
                   <option value="bulbul:v4-flash">Fast</option>
+                  <option value="bulbul:v3">Clear</option>
                 </select>
               </div>
               <div className="doit-setting-row">

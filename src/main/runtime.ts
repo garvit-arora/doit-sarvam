@@ -90,6 +90,9 @@ export class DoitRuntime {
   private onboardingDemo = false
   private pendingVoiceText = ''
   private pendingVoiceTimer: NodeJS.Timeout | null = null
+  private speakRepliesEnabled = true
+  private speakSeq = 0
+  private speakAbort: AbortController | null = null
 
   setSpeakingCallback(cb: (speaking: boolean) => void): void {
     this.onSpeakingChange = cb
@@ -302,6 +305,7 @@ export class DoitRuntime {
   }
 
   emergencyStop(): void {
+    this.stopSpeak()
     this.micActive = false
     void this.stopRealtimeListen()
     this.activeApproval = null
@@ -485,11 +489,52 @@ export class DoitRuntime {
     }, wait)
   }
 
+  stopSpeak(): void {
+    this.speakSeq += 1
+    this.speakAbort?.abort()
+    this.speakAbort = null
+    this.windows.broadcast('doit:speakStop', { id: this.speakSeq })
+  }
+
   private async speakReply(text: string): Promise<void> {
     const clean = clipSpoken(text, 420)
-    if (!clean || this.sarvam.getConnectionState() !== 'connected') return
+    if (!clean || !this.speakRepliesEnabled || this.sarvam.getConnectionState() !== 'connected') return
+    this.stopSpeak()
+    const id = this.speakSeq
+    const abort = new AbortController()
+    this.speakAbort = abort
+    const language = detectReplyLanguage(clean)
     try {
-      const tts = await this.sarvam.speak(clean, { language: detectReplyLanguage(clean) })
+      let started = false
+      for await (const chunk of this.sarvam.streamSpeak(clean, { language, signal: abort.signal })) {
+        if (abort.signal.aborted || id !== this.speakSeq) return
+        if (!started) {
+          started = true
+          this.windows.broadcast('doit:speakPcmStart', {
+            id,
+            sampleRate: chunk.sampleRate,
+            text: clean
+          })
+        }
+        this.windows.broadcast('doit:speakPcmChunk', {
+          id,
+          pcmBase64: Buffer.from(chunk.pcm).toString('base64')
+        })
+      }
+      if (abort.signal.aborted || id !== this.speakSeq) return
+      if (started) {
+        this.windows.broadcast('doit:speakPcmEnd', { id })
+        return
+      }
+    } catch (err) {
+      if (abort.signal.aborted || id !== this.speakSeq) return
+      const message = err instanceof Error ? err.message : String(err)
+      console.error('[DOIT TTS] stream failed, falling back to REST:', message)
+    }
+
+    try {
+      const tts = await this.sarvam.speak(clean, { language, signal: abort.signal })
+      if (abort.signal.aborted || id !== this.speakSeq) return
       if (tts.base64Wav) {
         this.windows.broadcast('doit:speakAudio', {
           audioBase64: tts.base64Wav,
@@ -827,6 +872,15 @@ export class DoitRuntime {
     })
     ipcMain.on('doit:sttChunk', (_, audio: string) => {
       this.realtimeStt?.sendPcmBase64(String(audio || ''))
+    })
+    ipcMain.handle('doit:setSpeakReplies', (_, enabled: boolean) => {
+      this.speakRepliesEnabled = Boolean(enabled)
+      if (!this.speakRepliesEnabled) this.stopSpeak()
+      return this.speakRepliesEnabled
+    })
+    ipcMain.handle('doit:stopSpeak', () => {
+      this.stopSpeak()
+      return true
     })
     ipcMain.handle('doit:replyApproval', (_, approvalId: string, approved: boolean, value?: string) => {
       if (this.activeApproval && this.activeApproval.id === String(approvalId)) {

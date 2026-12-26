@@ -8,7 +8,7 @@ import { WebSocket, WebSocketServer } from 'ws'
 const SARVAM_BASE = (process.env.SARVAM_BASE_URL || 'https://api.sarvam.ai').replace(/\/+$/, '')
 const CHAT_MODELS = new Set(['sarvam-105b-conversations', 'sarvam-105b'])
 const STT_MODELS = new Set(['saaras:v4', 'saaras:v3'])
-const TTS_MODELS = new Set(['bulbul:v3', 'bulbul:v2'])
+const TTS_MODELS = new Set(['bulbul:v4-flash', 'bulbul:v3'])
 
 type LimitBucket = { count: number; resetAt: number }
 
@@ -153,6 +153,52 @@ export function createGateway(options: GatewayOptions = {}) {
     res.end(buf)
   }
 
+  async function proxySarvamStream(
+    req: IncomingMessage,
+    res: ServerResponse,
+    path: string,
+    init: RequestInit
+  ): Promise<void> {
+    if (!sarvamKey) {
+      json(res, 503, { error: 'Sarvam is not configured on the gateway' })
+      return
+    }
+    const upstream = await fetchImpl(`${SARVAM_BASE}${path}`, init)
+    if (!upstream.ok || !upstream.body) {
+      const buf = Buffer.from(await upstream.arrayBuffer())
+      res.writeHead(upstream.status, {
+        'Content-Type': upstream.headers.get('content-type') || 'application/json',
+        'Cache-Control': 'no-store'
+      })
+      res.end(buf)
+      return
+    }
+
+    res.writeHead(upstream.status, {
+      'Content-Type': upstream.headers.get('content-type') || 'audio/pcm',
+      'Cache-Control': 'no-store',
+      'X-Accel-Buffering': 'no'
+    })
+
+    const reader = upstream.body.getReader()
+    const abort = () => {
+      void reader.cancel().catch(() => undefined)
+    }
+    req.on('close', abort)
+    try {
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        if (value && value.byteLength > 0) res.write(Buffer.from(value))
+      }
+      res.end()
+    } catch {
+      if (!res.writableEnded) res.end()
+    } finally {
+      req.off('close', abort)
+    }
+  }
+
   const server = createServer(async (req, res) => {
     try {
       const url = new URL(req.url || '/', 'http://gateway.local')
@@ -215,6 +261,29 @@ export function createGateway(options: GatewayOptions = {}) {
           return
         }
         await proxySarvam(res, '/text-to-speech', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'api-subscription-key': sarvamKey
+          },
+          body: new Uint8Array(raw)
+        })
+        return
+      }
+
+      if (req.method === 'POST' && url.pathname === '/v1/tts/stream') {
+        if (!requireAuth(req, res)) return
+        const raw = await readBody(req, 200_000)
+        const body = JSON.parse(raw.toString('utf8') || '{}') as { model?: string; text?: string }
+        if (body.model && !TTS_MODELS.has(body.model)) {
+          json(res, 400, { error: 'Unsupported speech model' })
+          return
+        }
+        if (!body.text || !String(body.text).trim()) {
+          json(res, 400, { error: 'Speech text is required' })
+          return
+        }
+        await proxySarvamStream(req, res, '/text-to-speech/stream', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',

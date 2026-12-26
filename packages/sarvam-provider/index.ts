@@ -3,6 +3,16 @@
 
 import type { SarvamConnectionState } from '../shared/types'
 import { getGatewayToken, getGatewayUrl } from '../gateway-client'
+import {
+  TTS_DEFAULT_MODEL,
+  TTS_FALLBACK_MODEL,
+  TTS_STREAM_SAMPLE_RATE,
+  buildTtsPayload,
+  isJsonAudioError,
+  normalizeTtsModel,
+  ttsRestEndpoint,
+  ttsStreamEndpoint
+} from './tts'
 
 export {
   DOIT_STT_KEYTERMS,
@@ -11,6 +21,18 @@ export {
   parseRealtimeSttMessage
 } from './realtimeStt'
 export type { RealtimeSttEvent, RealtimeSttHandlers } from './realtimeStt'
+export {
+  TTS_DEFAULT_MODEL,
+  TTS_FALLBACK_MODEL,
+  TTS_STREAM_CODEC,
+  TTS_STREAM_SAMPLE_RATE,
+  buildTtsPayload,
+  concatPcm,
+  normalizeTtsModel,
+  speakerForTts,
+  ttsRestEndpoint,
+  ttsStreamEndpoint
+} from './tts'
 
 export interface SarvamProviderConfig {
   baseUrl: string
@@ -26,6 +48,8 @@ export interface SarvamProviderConfig {
 export class SarvamProvider {
   public config: SarvamProviderConfig
   private shortLivedToken: { token: string; expiresAt: number } | null = null
+  private ttsStreamUnavailable = false
+  private ttsModelOverride = ''
 
   constructor(partial?: Partial<SarvamProviderConfig>) {
     this.config = {
@@ -36,7 +60,7 @@ export class SarvamProvider {
       fastModel: partial?.fastModel || 'sarvam-105b-conversations',
       visionModel: partial?.visionModel || process.env.SARVAM_VISION_MODEL || 'sarvam-vision',
       sttModel: partial?.sttModel || process.env.SARVAM_STT_MODEL || 'saaras:v4',
-      ttsModel: partial?.ttsModel || process.env.SARVAM_TTS_MODEL || 'bulbul:v3'
+      ttsModel: normalizeTtsModel(partial?.ttsModel || process.env.SARVAM_TTS_MODEL || TTS_DEFAULT_MODEL)
     }
   }
 
@@ -181,35 +205,45 @@ export class SarvamProvider {
     }
   }
 
+  private ttsHeaders(key: string, viaGateway: boolean): Record<string, string> {
+    return viaGateway
+      ? {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${key}`
+        }
+      : {
+          'Content-Type': 'application/json',
+          'api-subscription-key': key
+        }
+  }
+
+  private ttsRoot(viaGateway: boolean): string {
+    return viaGateway ? this.gatewayBase() : this.config.baseUrl
+  }
+
   async speak(
     text: string,
-    options: { language?: string; speaker?: string; pace?: number; signal?: AbortSignal } = {}
+    options: { language?: string; speaker?: string; pace?: number; signal?: AbortSignal; model?: string } = {}
   ): Promise<{ base64Wav: string; model: string; live: boolean }> {
     const key = await this.resolveCredential()
     const viaGateway = this.usesGateway()
-    const endpoint = viaGateway ? `${this.gatewayBase()}/v1/tts` : `${this.config.baseUrl}/text-to-speech`
+    const model = normalizeTtsModel(options.model || this.ttsModelOverride || this.config.ttsModel)
+    const endpoint = ttsRestEndpoint(this.ttsRoot(viaGateway), viaGateway)
+    const payload = buildTtsPayload(text, { ...options, model }, false)
 
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: viaGateway
-        ? {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${key}`
-          }
-        : {
-            'Content-Type': 'application/json',
-            'api-subscription-key': key
-          },
-      body: JSON.stringify({
-        inputs: [text],
-        target_language_code: options.language || 'en-IN',
-        speaker: options.speaker || 'shubh',
-        pace: options.pace ?? 1.05,
-        model: this.config.ttsModel,
-        enable_preprocessing: true
-      }),
-      signal: options.signal
-    })
+    const post = async (body: Record<string, unknown>) =>
+      fetch(endpoint, {
+        method: 'POST',
+        headers: this.ttsHeaders(key, viaGateway),
+        body: JSON.stringify(body),
+        signal: options.signal
+      })
+
+    let res = await post(payload)
+    if (!res.ok && model !== TTS_FALLBACK_MODEL) {
+      this.ttsModelOverride = TTS_FALLBACK_MODEL
+      res = await post(buildTtsPayload(text, { ...options, model: TTS_FALLBACK_MODEL, speaker: undefined }, false))
+    }
 
     if (!res.ok) {
       const errText = await res.text().catch(() => '')
@@ -219,6 +253,64 @@ export class SarvamProvider {
     const data = (await res.json()) as { audios?: string[] }
     const base64Wav = data.audios?.[0] || ''
     if (!base64Wav) throw new Error('Sarvam TTS returned empty audio.')
-    return { base64Wav, model: this.config.ttsModel, live: true }
+    return { base64Wav, model, live: true }
+  }
+
+  async *streamSpeak(
+    text: string,
+    options: { language?: string; speaker?: string; pace?: number; signal?: AbortSignal; model?: string } = {}
+  ): AsyncGenerator<{ pcm: Uint8Array; sampleRate: number; model: string }, void, void> {
+    if (this.ttsStreamUnavailable) throw new Error('Sarvam TTS stream unavailable')
+    const key = await this.resolveCredential()
+    const viaGateway = this.usesGateway()
+    const preferred = normalizeTtsModel(options.model || this.ttsModelOverride || this.config.ttsModel)
+    const models = preferred === TTS_FALLBACK_MODEL ? [preferred] : [preferred, TTS_FALLBACK_MODEL]
+    let lastError = 'Sarvam TTS stream failed.'
+
+    for (const model of models) {
+      const endpoint = ttsStreamEndpoint(this.ttsRoot(viaGateway), viaGateway)
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: this.ttsHeaders(key, viaGateway),
+        body: JSON.stringify(buildTtsPayload(text, { ...options, model, speaker: model === preferred ? options.speaker : undefined }, true)),
+        signal: options.signal
+      })
+
+      if (res.status === 404 || res.status === 405 || res.status === 501) {
+        this.ttsStreamUnavailable = true
+        lastError = `Sarvam TTS stream HTTP ${res.status}`
+        break
+      }
+      if (!res.ok || !res.body) {
+        lastError = `Sarvam TTS stream HTTP ${res.status}: ${(await res.text().catch(() => '')).slice(0, 200)}`
+        continue
+      }
+
+      const reader = res.body.getReader()
+      let sawAudio = false
+      try {
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) break
+          if (!value || value.byteLength === 0) continue
+          if (!sawAudio && isJsonAudioError(value)) {
+            lastError = `Sarvam TTS stream returned JSON: ${new TextDecoder().decode(value).slice(0, 200)}`
+            sawAudio = false
+            break
+          }
+          sawAudio = true
+          yield { pcm: value, sampleRate: TTS_STREAM_SAMPLE_RATE, model }
+        }
+      } finally {
+        try {
+          reader.releaseLock()
+        } catch {
+          // ignore
+        }
+      }
+      if (sawAudio) return
+    }
+
+    throw new Error(lastError)
   }
 }

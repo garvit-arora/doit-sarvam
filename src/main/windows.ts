@@ -146,6 +146,7 @@ export class DoitWindowManager {
     win.setAlwaysOnTop(true, 'screen-saver')
     win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
     applyFramelessOverlayFixes(win)
+    win.webContents.setBackgroundThrottling(false)
     win.showInactive()
     loadRoute(win, 'orb')
 
