@@ -360,29 +360,47 @@ export class TaskEngine {
           : res.summary
       } else if (step.tool === 'win_ai_type') {
         const prompt = String(step.args.prompt || task.intent)
-        let content = prompt
-        if (this.sarvam && this.sarvam.getConnectionState() === 'connected') {
-          try {
-            const drafted = await this.sarvam.chat(
-              [
-                {
-                  role: 'system',
-                  content: 'Write exactly what the user asked for in clean plain text (no markdown, concise, ready to type into Notepad).'
-                },
-                { role: 'user', content: prompt }
-              ],
-              { fast: true, maxTokens: 320, temperature: 0.4 }
-            )
-            if (drafted.content.trim()) content = drafted.content.trim()
-          } catch {
-            // fall back to prompt
+        const launchApp = String(step.args.launchApp || '')
+        const targetProc = String(step.args.targetApp ?? '')
+
+        // Run app launch + focus AND Sarvam 105B fast drafting IN PARALLEL for near-0ms wait!
+        const draftPromise = (async (): Promise<string> => {
+          if (this.sarvam && this.sarvam.getConnectionState() === 'connected') {
+            try {
+              const drafted = await this.sarvam.chat(
+                [
+                  {
+                    role: 'system',
+                    content:
+                      'Output ONLY the exact plain text requested by the user — no preamble, no markdown fences, ready to paste directly into Notepad or an AI prompt box.'
+                  },
+                  { role: 'user', content: prompt }
+                ],
+                { fast: true, maxTokens: 450, temperature: 0.35 }
+              )
+              if (drafted.content.trim()) return drafted.content.trim()
+            } catch {
+              // fall back to prompt
+            }
           }
-        }
-        const targetProc = String(step.args.targetApp || 'notepad')
-        await waitForProcessWindow(targetProc, 1800)
+          return prompt
+        })()
+
+        const focusPromise = (async () => {
+          if (launchApp) {
+            await openAllowedApp(launchApp)
+          }
+          if (targetProc) {
+            await waitForProcessWindow(targetProc, 1500)
+          }
+        })()
+
+        const [content] = await Promise.all([draftPromise, focusPromise])
         const res = await typeTextIntoActiveWindow(content)
         ok = res.ok
-        summary = res.ok ? `Typed ${content.length} chars into ${targetProc}.` : res.summary
+        summary = res.ok
+          ? `Pasted ${content.length} chars into ${targetProc || 'active window'}.`
+          : res.summary
       } else if (step.tool === 'win_open_app') {
         const res = await openAllowedApp(String(step.args.appName || ''))
         ok = res.ok

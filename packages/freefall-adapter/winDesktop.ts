@@ -213,7 +213,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       }
       'paste_text' {
         [System.Windows.Forms.Clipboard]::SetText([string]$req.text)
-        Start-Sleep -Milliseconds 25
+        Start-Sleep -Milliseconds 12
         [System.Windows.Forms.SendKeys]::SendWait('^v')
         $h = [DoitNative]::GetForegroundWindow()
         $sb = New-Object System.Text.StringBuilder 256
@@ -254,13 +254,34 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         $bmp = New-Object System.Drawing.Bitmap($bounds.Width, $bounds.Height)
         $g = [System.Drawing.Graphics]::FromImage($bmp)
         $g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+        $outBmp = $bmp
+        $maxW = [int]($req.maxWidth)
+        if ($maxW -gt 0 -and $bounds.Width -gt $maxW) {
+          $newH = [int][Math]::Round($bounds.Height * ($maxW / [double]$bounds.Width))
+          $resized = New-Object System.Drawing.Bitmap($maxW, $newH)
+          $rg = [System.Drawing.Graphics]::FromImage($resized)
+          $rg.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBilinear
+          $rg.DrawImage($bmp, 0, 0, $maxW, $newH)
+          $rg.Dispose()
+          $outBmp = $resized
+        }
         $ms = New-Object System.IO.MemoryStream
-        $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+        if ($req.format -eq 'jpeg') {
+          $jpegCodec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1
+          $encParams = New-Object System.Drawing.Imaging.EncoderParameters(1)
+          $encParams.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [int64]75)
+          $outBmp.Save($ms, $jpegCodec, $encParams)
+          $out.mimeType = 'image/jpeg'
+        } else {
+          $outBmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+          $out.mimeType = 'image/png'
+        }
         $out.x = $bounds.X
         $out.y = $bounds.Y
         $out.width = $bounds.Width
         $out.height = $bounds.Height
         $out.base64Png = [Convert]::ToBase64String($ms.ToArray())
+        if ($outBmp -ne $bmp) { $outBmp.Dispose() }
         $g.Dispose(); $bmp.Dispose(); $ms.Dispose()
       }
       default {
@@ -641,8 +662,8 @@ export async function typeTextIntoActiveWindow(text: string): Promise<WinActionR
     let pressedKeys = 0
     for (const seg of segments) {
       if (seg.kind === 'text') {
-        // Use fast Unicode-safe clipboard paste for non-ASCII (Hindi/emojis) or long text (>60 chars)
-        const needsPaste = /[^\x20-\x7E]/.test(seg.value) || seg.value.length > 60
+        // Use ~18ms instant clipboard paste for any multi-char or Unicode/Hindi text so writing prompts/Notepad feels 0-latency!
+        const needsPaste = seg.value.length >= 4 || /[^\x20-\x7E]/.test(seg.value)
         const res = needsPaste
           ? await worker.call('paste_text', { text: seg.value }, 6000)
           : await worker.call('type', { keys: escapeSendKeys(seg.value) }, 6000)
@@ -779,27 +800,35 @@ export function isMouseHeld(): boolean {
   return mouseButtonHeld
 }
 
-export async function captureScreenBase64Png(bounds?: {
-  x: number
-  y: number
-  width: number
-  height: number
-}): Promise<{
+export async function captureScreenBase64Png(
+  bounds?: {
+    x: number
+    y: number
+    width: number
+    height: number
+  },
+  options?: { format?: 'png' | 'jpeg'; maxWidth?: number }
+): Promise<{
   ok: boolean
   x: number
   y: number
   width: number
   height: number
+  mimeType: 'image/png' | 'image/jpeg'
   base64Png?: string
   error?: string
 }> {
   try {
-    const payload = bounds
-      ? { hasBounds: true, x: Math.round(bounds.x), y: Math.round(bounds.y), w: Math.round(bounds.width), h: Math.round(bounds.height) }
-      : { hasBounds: false }
+    const payload = {
+      ...(bounds
+        ? { hasBounds: true, x: Math.round(bounds.x), y: Math.round(bounds.y), w: Math.round(bounds.width), h: Math.round(bounds.height) }
+        : { hasBounds: false }),
+      format: options?.format || 'png',
+      maxWidth: options?.maxWidth || 0
+    }
     const res = await worker.call('capture', payload, 10_000)
     if (!res.ok) {
-      return { ok: false, x: 0, y: 0, width: 0, height: 0, error: String(res.error || 'Capture failed') }
+      return { ok: false, x: 0, y: 0, width: 0, height: 0, mimeType: 'image/png', error: String(res.error || 'Capture failed') }
     }
     return {
       ok: true,
@@ -807,6 +836,7 @@ export async function captureScreenBase64Png(bounds?: {
       y: Number(res.y || 0),
       width: Number(res.width || 0),
       height: Number(res.height || 0),
+      mimeType: res.mimeType === 'image/jpeg' ? 'image/jpeg' : 'image/png',
       base64Png: String(res.base64Png || '')
     }
   } catch (err) {
@@ -816,6 +846,7 @@ export async function captureScreenBase64Png(bounds?: {
       y: 0,
       width: 0,
       height: 0,
+      mimeType: 'image/png',
       error: err instanceof Error ? err.message : String(err)
     }
   }

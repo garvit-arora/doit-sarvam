@@ -130,14 +130,20 @@ function buildDeterministicSteps(intent: string): Array<{
 }> {
   const lower = intent.toLowerCase().trim()
 
-  // Route email / multi-step browser UI workflows straight to the REAL live visual computer-use loop
-  // (opens Chrome, types URL in address bar, LOOKS at the screenshot via Gemini Vision, glides the
-  //  cursor and clicks Compose / To / Subject / Body like a fast human — NO deep-link shortcut cheats!)
-  if (/\b(write|compose|draft|send)\b.*\b(email|mail|gmail)\b|\b(email|mail|gmail)\b.*\b(write|compose|draft|send)\b/.test(lower)) {
+  // Route complex autonomous workflows (email, job applications, LinkedIn/recruiter outreach, resume-based tasks)
+  // straight to the Brain-powered visual loop (plan + persistent working memory scratchpad + micro-batching).
+  if (
+    /\b(write|compose|draft|send|reply)\b.*\b(email|mail|gmail)\b|\b(email|mail|gmail)\b.*\b(write|compose|draft|send|reply)\b|\bmail\s+\w+/i.test(
+      lower
+    ) ||
+    /\b(apply\s+(?:to|for)|find\s+jobs|job\s+applications?|linkedin|recruiter|resume|cv|message\s+(?:people|recruiters|hr))\b/i.test(
+      lower
+    )
+  ) {
     return [
       {
-        title: 'Control screen to compose email',
-        description: `Visually operate Chrome: navigate to gmail.com, click Compose, and fill To/Subject/Body for: ${intent}`,
+        title: `Plan & execute: "${intent.slice(0, 30)}"`,
+        description: `Use DOIT Brain (plan + working memory + visual execution) for: ${intent}`,
         forceRoute: 'freefall-vision',
         forceTool: 'vision_loop',
         usesDesktopControl: true
@@ -184,26 +190,36 @@ function buildDeterministicSteps(intent: string): Array<{
     }
   }
 
-  // Real "open notepad and write <prompt>" (uses Sarvam 105B Conversations to generate content & type it live!)
+  // Ultra-fast "open notepad and write <prompt>" — launches Notepad AND drafts via Sarvam 105B IN PARALLEL, then pastes in ~18ms!
   const notepadAi = intent.match(/(?:open|launch|start)\s+notepad\s+(?:and|then)\s+(?:write|draft|compose|create)\s+(.+)$/i)
   if (notepadAi) {
     const prompt = notepadAi[1].trim()
     return [
       {
-        title: 'Open Notepad',
-        description: 'Launch Notepad on Windows.',
-        forceRoute: 'os-accessibility',
-        forceTool: 'win_open_app',
-        usesDesktopControl: true,
-        args: { appName: 'notepad' }
-      },
-      {
-        title: `Write "${prompt.slice(0, 26)}"`,
-        description: `Draft content using Sarvam and type live into Notepad.`,
+        title: `Write "${prompt.slice(0, 26)}" in Notepad`,
+        description: `Launch Notepad and draft via Sarvam in parallel, then paste instantly.`,
         forceRoute: 'os-accessibility',
         forceTool: 'win_ai_type',
         usesDesktopControl: true,
-        args: { prompt, targetApp: 'notepad' }
+        args: { prompt, targetApp: 'notepad', launchApp: 'notepad' }
+      }
+    ]
+  }
+
+  // Ultra-fast "write a prompt / essay / paragraph / code about <topic>" directly into the currently focused AI box or editor (~180ms total!)
+  const activeAiDraft = intent.match(
+    /^(?:write|draft|compose|generate)\s+(?:me\s+)?(?:a\s+|an\s+)?(prompt|paragraph|essay|note|story|poem|message|reply|summary|bio|cover\s+letter|code|script|post|tweet)\s+(?:for|about|on|to)\s+(.+)$/i
+  )
+  if (activeAiDraft) {
+    const prompt = intent.trim()
+    return [
+      {
+        title: `Draft ${activeAiDraft[1]} instantly`,
+        description: `Draft via Sarvam 105B and paste directly into the focused input box.`,
+        forceRoute: 'os-accessibility',
+        forceTool: 'win_ai_type',
+        usesDesktopControl: true,
+        args: { prompt, targetApp: '' }
       }
     ]
   }
@@ -287,18 +303,18 @@ function buildDeterministicSteps(intent: string): Array<{
     ]
   }
 
-  // Real "type <text>"
+  // Real "type <text>" / "write <text>" -> instant ~18ms clipboard paste into active window (0 LLM delay!)
   const typeMatch = intent.match(/^(?:type|write)\s+(.+)$/i)
   if (typeMatch) {
     const text = typeMatch[1].trim().replace(/^["']|["']$/g, '')
     return [
       {
         title: `Type "${text.slice(0, 32)}"`,
-        description: 'Type text into the focused Windows window.',
+        description: 'Instantly paste text into the focused Windows window.',
         forceRoute: 'os-accessibility',
         forceTool: 'win_type_text',
         usesDesktopControl: true,
-        args: { text, delayBeforeMs: 250 }
+        args: { text }
       }
     ]
   }

@@ -17,6 +17,7 @@ import {
   normalizeHotkey,
   splitTextAndControlKeys
 } from '../packages/freefall-adapter/winDesktop.ts'
+import { extractActionBatch } from '../packages/vision-agent/index.ts'
 import { AdaptiveVad } from '../src/renderer/src/lib/voiceVad.ts'
 
 describe('DOIT Autonomous Personal Execution OS', () => {
@@ -277,5 +278,43 @@ describe('DOIT Autonomous Personal Execution OS', () => {
     const task = await planResponsibility('play the first video', 'en-IN', 'voice', sarvam, policy, 'drive')
     assert.equal(task.steps[0].route, 'freefall-vision')
     assert.equal(task.steps[0].tool, 'vision_loop')
+  })
+
+  it('routes resume/job-application workflows to Brain vision_loop and parses micro-batches', async () => {
+    const sarvam = new SarvamProvider({ apiKey: '' })
+    const policy = new PolicyEngine()
+    const jobTask = await planResponsibility(
+      'read my resume on screen and apply to 50 jobs on linkedin',
+      'en-IN',
+      'voice',
+      sarvam,
+      policy,
+      'drive'
+    )
+    assert.equal(jobTask.steps[0].route, 'freefall-vision')
+    assert.equal(jobTask.steps[0].tool, 'vision_loop')
+
+    const promptTask = await planResponsibility(
+      'write a prompt about building an AI desktop agent',
+      'en-IN',
+      'voice',
+      sarvam,
+      policy,
+      'drive'
+    )
+    assert.equal(promptTask.steps[0].tool, 'win_ai_type')
+    assert.equal(promptTask.steps[0].args.targetApp, '')
+
+    const batch = extractActionBatch({
+      thought: 'Navigate to LinkedIn Jobs in one batch',
+      remember: { skills: 'React, TypeScript' },
+      actions: [
+        { action: 'hotkey', keys: '^l', label: 'Focus URL bar' },
+        { action: 'type', text: 'linkedin.com/jobs', label: 'Type URL' },
+        { action: 'hotkey', keys: '{ENTER}', label: 'Open LinkedIn' }
+      ]
+    })
+    assert.equal(batch.length, 3)
+    assert.equal(batch[1].text, 'linkedin.com/jobs')
   })
 })
