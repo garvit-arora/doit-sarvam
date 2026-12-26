@@ -531,6 +531,56 @@ describe('DOIT Autonomous Personal Execution OS', () => {
     assert.equal(calledUrls.length, 1)
     assert.ok(calledUrls[0].includes('generativelanguage.googleapis.com'))
 
+    // 6. When Azure gpt-6.2-sol is configured, it runs FIRST (without unsupported temperature) and falls back to Gemini on error
+    resetVisionFailoverState()
+    const azureEnv = {
+      AZURE_OPENAI_API_KEY: 'test-azure-key-12345',
+      AZURE_OPENAI_ENDPOINT: 'https://example.openai.azure.com',
+      AZURE_OPENAI_DEPLOYMENT: 'gpt-6.2-sol',
+      ...env
+    }
+    assert.equal(getActiveVisionProviderLabel(azureEnv, 200_000), 'Azure → Gemini → Groq → OR:free')
+    let sawAzureBody: Record<string, unknown> | null = null
+    const mockAzureFailToGemini: typeof fetch = async (input, init) => {
+      const url = String(input)
+      if (url.includes('example.openai.azure.com')) {
+        sawAzureBody = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>
+        return new Response(JSON.stringify({ error: { message: 'Temporary throttle' } }), { status: 429 })
+      }
+      if (url.includes('generativelanguage.googleapis.com')) {
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        thought: 'Gemini took over from Azure',
+                        actions: [{ action: 'done', label: 'Done', answer: 'Fallback ok' }]
+                      })
+                    }
+                  ]
+                }
+              }
+            ]
+          }),
+          { status: 200 }
+        )
+      }
+      throw new Error(`Unexpected URL: ${url}`)
+    }
+    const res5 = await decideWithFailover('Test Azure -> Gemini', [], {}, [], [], false, 'AAAA', 'image/jpeg', {
+      env: azureEnv,
+      fetchImpl: mockAzureFailToGemini,
+      nowFn: () => 200_000
+    })
+    assert.ok(sawAzureBody)
+    assert.equal('temperature' in (sawAzureBody as Record<string, unknown>), false)
+    assert.equal((sawAzureBody as Record<string, unknown>).reasoning_effort, 'low')
+    assert.equal(res5.provider, 'gemini')
+    assert.deepEqual(res5.failedOverFrom, ['Azure'])
+
     resetVisionFailoverState()
   })
 })

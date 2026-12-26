@@ -208,7 +208,7 @@ export function getConfiguredVisionSlots(
       slotKey: `azure:${deployment}`,
       displayName: 'Azure',
       model: deployment,
-      timeoutMs: parsePositiveMs(env.VISION_AZURE_TIMEOUT_MS, 8000),
+      timeoutMs: parsePositiveMs(env.VISION_AZURE_TIMEOUT_MS, 10000),
       cooldownMs: 45_000,
       key: azureKey,
       endpoint: azureEndpoint.replace(/\/+$/, ''),
@@ -508,11 +508,13 @@ async function callVisionSlot(
 ): Promise<VisionBrainResponse> {
   if (slot.id === 'azure') {
     const url = buildAzureUrl(slot)
+    // GPT-5 / GPT-6 / o-series deployments reject non-default temperature and run fastest with reasoning_effort: 'low'
+    const isFixedTempReasoning = /^(gpt-[56]|o[1-9])/i.test(slot.model)
     const body: Record<string, unknown> = {
       model: slot.model,
-      temperature: 0.1,
-      max_completion_tokens: 650,
+      max_completion_tokens: 1000,
       response_format: { type: 'json_object' },
+      ...(isFixedTempReasoning ? { reasoning_effort: 'low' } : { temperature: 0.1 }),
       messages: [
         { role: 'system', content: SYSTEM_PROMPT },
         {
