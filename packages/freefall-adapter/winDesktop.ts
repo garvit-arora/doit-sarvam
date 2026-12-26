@@ -166,14 +166,11 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'strip_frame' {
         $hwnd = [IntPtr][Int64]$req.hwnd
         # Clear WS_CAPTION (0x00C00000), WS_THICKFRAME (0x00040000), WS_SYSMENU (0x00080000), WS_BORDER (0x00800000), WS_DLGFRAME (0x00400000)
+        # Keep Electron's per-pixel alpha intact (do NOT zero DwmExtendFrameIntoClientArea, which disables alpha!)
         $GWL_STYLE = -16
         $style = [DoitNative]::GetWindowLong($hwnd, $GWL_STYLE)
-        $newStyle = ($style -band (-bnot 0x00CC0000)) -bor ([int]-2147483648)
+        $newStyle = $style -band (-bnot 0x00CC0000)
         [DoitNative]::SetWindowLong($hwnd, $GWL_STYLE, $newStyle) | Out-Null
-        # Zero out DWM non-client margins so Windows 11 DWM never paints a white caption strip on blur
-        $m = New-Object DOIT_MARGINS
-        $m.Left = 0; $m.Right = 0; $m.Top = 0; $m.Bottom = 0
-        [DoitNative]::DwmExtendFrameIntoClientArea($hwnd, [ref]$m) | Out-Null
         # Clear DWM border (34 = DWMWA_BORDER_COLOR, -2 = DWMWA_COLOR_NONE) & caption color (35)
         $none = -2
         [DoitNative]::DwmSetWindowAttribute($hwnd, 34, [ref]$none, 4) | Out-Null
