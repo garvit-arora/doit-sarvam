@@ -5,6 +5,9 @@ import { app, ipcMain, screen } from 'electron'
 import { join } from 'path'
 import { SarvamProvider } from '../../packages/sarvam-provider'
 import { FreefallAdapter } from '../../packages/freefall-adapter'
+import { pressHotkey, scrollWheel } from '../../packages/freefall-adapter/winDesktop'
+import { getActiveVisionProviderLabel } from '../../packages/vision-agent'
+import { matchInstantCommand } from '../../packages/command-grammar'
 import { PolicyEngine } from '../../packages/policy-engine'
 import { WorkflowMemoryStore } from '../../packages/workflow-memory'
 import { planResponsibility } from '../../packages/openclaw-adapter'
@@ -110,6 +113,7 @@ export class DoitRuntime {
       onAnnotation: (ann) => {
         this.addAnnotation(ann, 9000)
       },
+      getPerAppNotes: (proc, title) => this.memory.getNotesForWindow(proc, title),
       getRuntimePrefs: () => {
         const display = this.getDisplays().find((d) => d.id === this.selectedDisplayId)
         return {
@@ -218,6 +222,8 @@ export class DoitRuntime {
       activeApproval: this.activeApproval,
       memoryCount: this.memory.listEntries().length,
       skillsCount: this.memory.listSkills().length,
+      appNotes: this.memory.getAppNotes(),
+      visionProviderLabel: getActiveVisionProviderLabel(),
       cursorTarget: this.cursorTarget,
       annotations: this.annotations
     }
@@ -262,7 +268,34 @@ export class DoitRuntime {
   async submitIntent(text: string, source: 'voice' | 'hotkey' = 'voice'): Promise<void> {
     const clean = text.trim()
     if (!clean) return
-    // Fast FIFO task queue so rapid voice/typed commands are never dropped
+
+    // 1. Voice emergency stop ("stop", "ruko", "band karo", "cancel") halts everything immediately
+    if (/^(stop|stop it|stop everything|ruko|band karo|cancel|abort)[!?. ]*$/i.test(clean)) {
+      this.emergencyStop()
+      return
+    }
+
+    // 2. OpenAI Skydive-style live mid-task voice redirection when visual Brain is actively running!
+    if (this.taskEngine.isVisualLoopActive()) {
+      this.taskEngine.queueLiveRedirect(clean)
+      this.setCompanion('executing', `Redirect: ${clean.slice(0, 26)}`)
+      return
+    }
+
+    // 3. Freefall-style <1ms Instant Command Grammar (zero LLM calls, zero screenshots!)
+    const instant = matchInstantCommand(clean)
+    if (instant && this.mode === 'drive') {
+      this.setCompanion('executing', instant.label)
+      if (instant.kind === 'scroll' && typeof instant.deltaY === 'number') {
+        await scrollWheel(instant.deltaY)
+      } else if (instant.kind === 'hotkey' && instant.keys) {
+        await pressHotkey(instant.keys)
+      }
+      this.setCompanion('idle', 'Ready')
+      return
+    }
+
+    // 4. Fast FIFO task queue so rapid voice/typed commands are never dropped
     this.taskQueue.push({ text: clean, source })
     this.micActive = false
     this.lastError = null
@@ -558,6 +591,16 @@ export class DoitRuntime {
       return this.getSnapshot()
     })
     ipcMain.handle('doit:listMemory', () => this.memory.listEntries())
+    ipcMain.handle('doit:addAppNote', (_, appName: string, note: string) => {
+      this.memory.addAppNote(String(appName || ''), String(note || ''))
+      this.emitSnapshot()
+      return this.getSnapshot()
+    })
+    ipcMain.handle('doit:removeAppNote', (_, appName: string, index: number) => {
+      this.memory.removeAppNote(String(appName || ''), Number(index))
+      this.emitSnapshot()
+      return this.getSnapshot()
+    })
     ipcMain.handle('doit:listSkills', () => this.memory.listSkills())
     ipcMain.handle('doit:setStartup', (_, enabled: boolean) => {
       this.launchAtStartup = Boolean(enabled)

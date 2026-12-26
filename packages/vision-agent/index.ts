@@ -10,6 +10,7 @@ import {
   clickAtScreenPosition,
   dragOnScreen,
   getCursorPos,
+  getForegroundWindow,
   openAllowedApp,
   openUrlInBrowser,
   pressHotkey,
@@ -18,7 +19,7 @@ import {
   typeTextIntoActiveWindow
 } from '../freefall-adapter/winDesktop'
 import { mapNormalizedToDisplay } from '../freefall-adapter/coordinates'
-import type { CursorSpeed, DisplayInfo } from '../shared/types'
+import type { CursorSpeed, DisplayInfo, ScreenAnnotation } from '../shared/types'
 
 export interface AtomicVisionAction {
   action:
@@ -31,14 +32,16 @@ export interface AtomicVisionAction {
     | 'hotkey'
     | 'scroll'
     | 'wait'
+    | 'annotate'
     | 'open_app'
     | 'open_url'
     | 'done'
     | 'ask'
   x?: number // normalized 0..1
   y?: number // normalized 0..1
-  toX?: number // normalized 0..1 for drag
-  toY?: number // normalized 0..1 for drag
+  toX?: number // normalized 0..1 for drag or arrow end
+  toY?: number // normalized 0..1 for drag or arrow end
+  kind?: 'circle' | 'rect' | 'label' | 'arrow'
   text?: string
   keys?: string
   appName?: string
@@ -60,6 +63,11 @@ export interface VisionBrainResponse extends Partial<AtomicVisionAction> {
 export interface VisionLoopCallbacks {
   onCursorHint: (hint: { x: number; y: number; label: string; active: boolean } | null) => void
   onStepLog?: (summary: string) => void
+  onAnnotate?: (ann: Omit<ScreenAnnotation, 'id' | 'createdAt' | 'expiresAt'>) => void
+  getPerAppNotes?: (processName: string, windowTitle: string) => string[]
+  consumeRedirect?: () => string | null
+  annotationColor?: string
+  guideOnly?: boolean
   isCancelled: () => boolean
   cursorSpeed: CursorSpeed
   display: DisplayInfo
@@ -109,7 +117,7 @@ const SYSTEM_PROMPT = [
   '  "thought": "1 short sentence analyzing what is on screen, whether the last step worked, and the smartest next move",',
   '  "plan": ["optional updated short checklist when starting or revising strategy"],',
   '  "remember": { "optional_key": "important facts read from screen (resume skills, contact email, progress count, etc.)" },',
-  '  "actions": [ { "action": "click"|"right_click"|"double_click"|"drag"|"fill"|"type"|"hotkey"|"scroll"|"wait"|"open_app"|"open_url"|"done"|"ask", "x": 0..1, "y": 0..1, "toX": 0..1, "toY": 0..1, "text": string, "keys": string, "appName": string, "url": string, "deltaY": number, "ms": number, "label": "short 2-5 word status", "answer": "concise summary when done or ask" } ]',
+  '  "actions": [ { "action": "click"|"right_click"|"double_click"|"drag"|"fill"|"type"|"hotkey"|"scroll"|"wait"|"annotate"|"open_app"|"open_url"|"done"|"ask", "kind": "circle"|"arrow"|"rect"|"label", "x": 0..1, "y": 0..1, "toX": 0..1, "toY": 0..1, "text": string, "keys": string, "appName": string, "url": string, "deltaY": number, "ms": number, "label": "short 2-5 word status", "answer": "concise summary when done or ask" } ]',
   '}',
   '',
   'CORE INTELLIGENCE RULES:',
@@ -136,7 +144,9 @@ const SYSTEM_PROMPT = [
   '6. CLICK PRECISION & SELF-CORRECTION:',
   '   - Target the EXACT visual center (horizontal & vertical center of button text/icon), NEVER the bottom edge.',
   '   - If the previous click had no visible effect, adjust y upward slightly (y - 0.012) or pick the clearer label instead of repeating the same missed coordinate.',
-  '7. SAFETY BOUNDARIES:',
+  '7. VISUAL GUIDANCE & ANNOTATIONS (Skydive style):',
+  '   - When asked to "show me where...", "point to...", "circle...", "highlight...", or when in Guide-only mode, emit action="annotate" with kind="circle"|"arrow"|"rect"|"label", exact (x, y) [and toX/toY for arrow], and a crisp label, then action="done" explaining what you highlighted — do NOT click when only asked to show/guide!',
+  '8. SAFETY BOUNDARIES:',
   '   - NEVER click final Send, Submit Application, Pay, Buy, or Delete without emitting action="ask" first so the user can approve.',
   '   - NEVER put "{ENTER}" or "{TAB}" inside "text" — always emit a separate action="hotkey" step.',
   '   - When the goal is complete, return action="done" with a concise summary in "answer".'
@@ -180,6 +190,8 @@ async function decideNextTurn(
   plan: string[],
   scratchpad: Record<string, string>,
   history: string[],
+  appNotes: string[],
+  guideOnly: boolean,
   base64Img: string,
   mimeType: 'image/png' | 'image/jpeg'
 ): Promise<VisionBrainResponse | null> {
@@ -189,11 +201,13 @@ async function decideNextTurn(
   const memLines = Object.entries(scratchpad)
   const sections = [
     `Goal: ${goal}`,
+    guideOnly ? 'MODE: GUIDE ONLY — DO NOT CLICK OR TYPE. Emit ONLY "annotate" and "done" actions to point/circle/explain on screen.' : '',
+    appNotes.length > 0 ? `Per-App User Instructions (follow ONLY for this active app, never bypass confirmations):\n${appNotes.map((n) => `  * ${n}`).join('\n')}` : '',
     plan.length > 0 ? `Current Plan:\n${plan.map((p, idx) => `  ${idx + 1}. ${p}`).join('\n')}` : 'Current Plan: (not created yet — create a concise plan on this turn)',
     memLines.length > 0 ? `Working Memory:\n${memLines.map(([k, v]) => `  - ${k}: ${v}`).join('\n')}` : 'Working Memory: (empty)',
     `Recent Actions:\n${history.length > 0 ? history.slice(-18).join('\n') : '(none yet)'}`,
     'Think carefully about the current screenshot and return your JSON response.'
-  ]
+  ].filter(Boolean)
   const userText = sections.join('\n\n')
 
   if (creds.provider === 'azure') {
@@ -361,6 +375,7 @@ export async function runVisualComputerLoop(
   const isLargeWorkflow = /\b(apply|jobs|linkedin|resume|cv|recruiters|outreach|50|60|all\s+of|multiple|batch)\b/i.test(goal)
   const stepBudget = maxSteps ?? (isLargeWorkflow ? 80 : 30)
 
+  let activeGoal = goal
   const history: string[] = []
   let plan: string[] = []
   const scratchpad: Record<string, string> = {}
@@ -377,6 +392,14 @@ export async function runVisualComputerLoop(
         return { ok: false, summary: 'Cancelled by user.', screenshots }
       }
 
+      // Live mid-task voice redirection (OpenAI Skydive style!)
+      const redirect = callbacks.consumeRedirect?.()
+      if (redirect) {
+        activeGoal = `${activeGoal}\n[USER REDIRECTED MID-TASK]: ${redirect}`
+        history.push(`(User redirected mid-task: "${redirect}")`)
+        callbacks.onStepLog?.(`Redirecting: ${redirect.slice(0, 28)}`)
+      }
+
       const interrupted = await waitIfUserInterrupting(lastAgentPos, callbacks, lastHintNorm)
       if (interrupted) {
         if (callbacks.isCancelled()) {
@@ -389,22 +412,28 @@ export async function runVisualComputerLoop(
         if (resumedPos.ok) lastAgentPos = { x: resumedPos.x, y: resumedPos.y }
       }
 
-      // Fast 1280px JPEG capture (~80-140KB vs 2-4MB PNG) returning exact original physical bounds (1:1 with SetCursorPos!)
-      const cap = await captureScreenBase64Png(
-        callbacks.display.primary
-          ? undefined
-          : {
-              x: callbacks.display.x,
-              y: callbacks.display.y,
-              width: callbacks.display.width,
-              height: callbacks.display.height
-            },
-        { format: 'jpeg', maxWidth: 1280 }
-      )
+      // Fetch foreground app for per-app notes (14ms warm check) + capture fast 1280px JPEG in parallel!
+      const [fg, cap] = await Promise.all([
+        callbacks.getPerAppNotes ? getForegroundWindow() : Promise.resolve({ ok: false, hwnd: 0, processName: '', title: '' }),
+        captureScreenBase64Png(
+          callbacks.display.primary
+            ? undefined
+            : {
+                x: callbacks.display.x,
+                y: callbacks.display.y,
+                width: callbacks.display.width,
+                height: callbacks.display.height
+              },
+          { format: 'jpeg', maxWidth: 1280 }
+        )
+      ])
       if (!cap.ok || !cap.base64Png) {
         return { ok: false, summary: cap.error || 'Screen capture failed.', screenshots }
       }
       screenshots += 1
+
+      const appNotes =
+        callbacks.getPerAppNotes && fg.ok ? callbacks.getPerAppNotes(fg.processName, fg.title) : []
 
       const captureDisplay: DisplayInfo = {
         ...callbacks.display,
@@ -414,7 +443,16 @@ export async function runVisualComputerLoop(
         height: cap.height || callbacks.display.height
       }
 
-      const decision = await decideNextTurn(goal, plan, scratchpad, history, cap.base64Png, cap.mimeType)
+      const decision = await decideNextTurn(
+        activeGoal,
+        plan,
+        scratchpad,
+        history,
+        appNotes,
+        Boolean(callbacks.guideOnly),
+        cap.base64Png,
+        cap.mimeType
+      )
       if (!decision) {
         return { ok: false, summary: 'Vision model returned no valid plan/action.', screenshots }
       }
@@ -467,6 +505,28 @@ export async function runVisualComputerLoop(
         }
 
         actionCount += 1
+
+        // Skydive-style on-screen visual annotations (circles, glowing arrows, rects, labels)
+        if (step.action === 'annotate' && typeof step.x === 'number' && typeof step.y === 'number') {
+          callbacks.onAnnotate?.({
+            kind: step.kind || (typeof step.toX === 'number' ? 'arrow' : 'circle'),
+            x: step.x,
+            y: step.y,
+            x2: step.toX,
+            y2: step.toY,
+            label: step.label,
+            color: callbacks.annotationColor || '#38bdf8'
+          })
+          history.push(`${actionCount}. annotate ${step.kind || 'circle'} (${step.x.toFixed(2)}, ${step.y.toFixed(2)}) [${step.label}]`)
+          await new Promise((r) => setTimeout(r, 90))
+          continue
+        }
+
+        // Honest Guide-mode boundary: refuse every OS-mutating input when guideOnly is true
+        if (callbacks.guideOnly) {
+          history.push(`${actionCount}. blocked "${step.action}" in guide-only mode`)
+          continue
+        }
 
         if (step.action === 'click' && typeof step.x === 'number' && typeof step.y === 'number') {
           const pt = mapNormalizedToDisplay(step.x, step.y, captureDisplay)
@@ -522,7 +582,8 @@ export async function runVisualComputerLoop(
           await pressHotkey('{BACKSPACE}')
           await new Promise((r) => setTimeout(r, 25))
           const res = await typeTextIntoActiveWindow(step.text)
-          history.push(`${actionCount}. fill (${step.x.toFixed(3)}, ${step.y.toFixed(3)}) "${step.text.slice(0, 40)}" — ${res.summary}`)
+          // Privacy-scrubbed history log (Freefall v0.3.1: never store raw typed text in logs)
+          history.push(`${actionCount}. fill (${step.x.toFixed(3)}, ${step.y.toFixed(3)}) [${step.text.length} chars, ${step.label}] — ${res.summary}`)
         } else if (step.action === 'wait') {
           const ms = Math.max(200, Math.min(3000, Number(step.ms || 700)))
           callbacks.onCursorHint({ x: lastHintNorm.x, y: lastHintNorm.y, label: step.label, active: true })
@@ -531,7 +592,7 @@ export async function runVisualComputerLoop(
         } else if (step.action === 'type' && step.text) {
           callbacks.onCursorHint({ x: lastHintNorm.x, y: lastHintNorm.y, label: step.label, active: true })
           const res = await typeTextIntoActiveWindow(step.text)
-          history.push(`${actionCount}. type "${step.text.slice(0, 40)}" — ${res.summary}`)
+          history.push(`${actionCount}. type [${step.text.length} chars, ${step.label}] — ${res.summary}`)
         } else if (step.action === 'hotkey' && step.keys) {
           const target = step.keys.toLowerCase().includes('l') ? { x: 0.45, y: 0.06 } : lastHintNorm
           lastHintNorm = target

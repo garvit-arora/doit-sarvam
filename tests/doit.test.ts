@@ -18,6 +18,7 @@ import {
   splitTextAndControlKeys
 } from '../packages/freefall-adapter/winDesktop.ts'
 import { extractActionBatch } from '../packages/vision-agent/index.ts'
+import { matchInstantCommand, resetLastInstantCommand } from '../packages/command-grammar/index.ts'
 import { AdaptiveVad } from '../src/renderer/src/lib/voiceVad.ts'
 
 describe('DOIT Autonomous Personal Execution OS', () => {
@@ -316,5 +317,44 @@ describe('DOIT Autonomous Personal Execution OS', () => {
     })
     assert.equal(batch.length, 3)
     assert.equal(batch[1].text, 'linkedin.com/jobs')
+  })
+
+  it('matches <1ms instant commands in English + Hinglish and repeats with "again"', () => {
+    resetLastInstantCommand()
+    const scroll = matchInstantCommand('scroll down')
+    assert.equal(scroll?.kind, 'scroll')
+    assert.equal(scroll?.deltaY, -420)
+
+    const again = matchInstantCommand('a little more')
+    assert.equal(again?.kind, 'scroll')
+    assert.equal(again?.deltaY, -420)
+
+    const hindiTab = matchInstantCommand('naya tab kholo')
+    assert.equal(hindiTab?.kind, 'hotkey')
+    assert.equal(hindiTab?.keys, '^t')
+
+    assert.equal(matchInstantCommand('open chrome and write an email to rahul'), null)
+  })
+
+  it('enforces duplicate-send guard, scrubbed logs, per-app notes, and Skydive guide annotations', async () => {
+    const policy = new PolicyEngine({ requireApprovalForExternal: false })
+    policy.recordExternalSend('task_1')
+    const secondSend = policy.evaluateAction('vision_loop', 'send email reply', {}, 'task_1')
+    assert.equal(secondSend.requiresApproval, true)
+
+    const scrubbed = policy.scrubTypedTextForLog('secret@example.com')
+    assert.ok(!scrubbed.includes('secret@example.com'))
+    assert.ok(scrubbed.includes('18 chars'))
+
+    const mem = new WorkflowMemoryStore()
+    mem.addAppNote('Gmail', 'Sign emails with Best, Garvit')
+    mem.addAppNote('Slack', 'Keep replies under 1 line')
+    const gmailNotes = mem.getNotesForWindow('chrome', 'Inbox - Gmail')
+    assert.deepEqual(gmailNotes, ['Sign emails with Best, Garvit'])
+
+    const sarvam = new SarvamProvider({ apiKey: '' })
+    const guideTask = await planResponsibility('show me where the export button is', 'en-IN', 'voice', sarvam, policy, 'drive')
+    assert.equal(guideTask.steps[0].tool, 'vision_loop')
+    assert.equal(guideTask.steps[0].args.guideOnly, true)
   })
 })

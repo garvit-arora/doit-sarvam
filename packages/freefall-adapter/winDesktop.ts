@@ -76,12 +76,17 @@ using System;
 using System.Text;
 using System.Runtime.InteropServices;
 public struct DOIT_POINT { public int X; public int Y; }
+public struct DOIT_RECT { public int Left; public int Top; public int Right; public int Bottom; }
+public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 public class DoitNative {
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr dpiContext);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int count);
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out DOIT_RECT lpRect);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
   [DllImport("user32.dll")] public static extern bool GetCursorPos(out DOIT_POINT lpPoint);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, int dx, int dy, uint dwData, int dwExtraInfo);
@@ -254,6 +259,37 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         $bmp = New-Object System.Drawing.Bitmap($bounds.Width, $bounds.Height)
         $g = [System.Drawing.Graphics]::FromImage($bmp)
         $g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+        # Freefall v0.3.1 Privacy Shield: auto-blackout visible password manager windows before encoding!
+        $pmPattern = '(?i)(1password|bitwarden|keepass|dashlane|lastpass|nordpass|proton\s*pass|enpass|roboform|windows\s+security)'
+        $blackoutCount = 0
+        try {
+          $cb = [EnumWindowsProc]{
+            param($hw, $lp)
+            if (-not [DoitNative]::IsWindowVisible($hw)) { return $true }
+            $sbTitle = New-Object System.Text.StringBuilder 256
+            [DoitNative]::GetWindowText($hw, $sbTitle, 256) | Out-Null
+            $tStr = $sbTitle.ToString()
+            $wPid = 0
+            [DoitNative]::GetWindowThreadProcessId($hw, [ref]$wPid) | Out-Null
+            $pStr = ''
+            try { $pStr = (Get-Process -Id $wPid -ErrorAction SilentlyContinue).ProcessName } catch {}
+            if (($tStr -match $pmPattern) -or ($pStr -match $pmPattern)) {
+              $rc = New-Object DOIT_RECT
+              if ([DoitNative]::GetWindowRect($hw, [ref]$rc)) {
+                $rx = $rc.Left - $bounds.X
+                $ry = $rc.Top - $bounds.Y
+                $rw = $rc.Right - $rc.Left
+                $rh = $rc.Bottom - $rc.Top
+                if ($rw -gt 10 -and $rh -gt 10) {
+                  $g.FillRectangle([System.Drawing.Brushes]::Black, $rx, $ry, $rw, $rh)
+                  $script:blackoutCount++
+                }
+              }
+            }
+            return $true
+          }
+          [DoitNative]::EnumWindows($cb, [IntPtr]::Zero) | Out-Null
+        } catch {}
         $outBmp = $bmp
         $maxW = [int]($req.maxWidth)
         if ($maxW -gt 0 -and $bounds.Width -gt $maxW) {

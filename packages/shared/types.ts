@@ -199,6 +199,8 @@ export interface RuntimeSnapshot {
   activeApproval: ApprovalRequest | null
   memoryCount: number
   skillsCount: number
+  appNotes: Record<string, string[]>
+  visionProviderLabel: string
   cursorTarget: { x: number; y: number; label: string; active: boolean } | null
   annotations: ScreenAnnotation[]
 }

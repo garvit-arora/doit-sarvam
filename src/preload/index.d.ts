@@ -36,6 +36,8 @@ export interface DoitAPI {
   setMemoryEnabled: (enabled: boolean) => Promise<RuntimeSnapshot>
   clearMemory: () => Promise<RuntimeSnapshot>
   listMemory: () => Promise<MemoryEntry[]>
+  addAppNote?: (appName: string, note: string) => Promise<RuntimeSnapshot>
+  removeAppNote?: (appName: string, index: number) => Promise<RuntimeSnapshot>
   listSkills: () => Promise<ReusableSkill[]>
   setStartup: (enabled: boolean) => Promise<RuntimeSnapshot>
   runDemoTask: () => Promise<RuntimeSnapshot>

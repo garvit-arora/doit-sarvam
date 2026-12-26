@@ -151,6 +151,20 @@ function buildDeterministicSteps(intent: string): Array<{
     ]
   }
 
+  // Skydive-style visual guidance ("show me where...", "circle the...", "point to...", "highlight...")
+  if (/\b(show\s+me\s+where|point\s+to|circle\s+(?:the\s+)?|highlight\s+(?:the\s+)?|draw\s+(?:an?\s+)?(?:arrow|circle))\b/i.test(lower)) {
+    return [
+      {
+        title: `Highlight on screen: "${intent.slice(0, 26)}"`,
+        description: `Inspect the live screen and draw an annotation arrow/circle without clicking for: ${intent}`,
+        forceRoute: 'freefall-vision',
+        forceTool: 'vision_loop',
+        usesDesktopControl: false,
+        args: { guideOnly: true }
+      }
+    ]
+  }
+
   // On-page visual interactions ("play the first video", "click the 2nd link", "open this video", "scroll down")
   // MUST inspect the current screen and click the real element — NEVER search YouTube for "first video"!
   if (

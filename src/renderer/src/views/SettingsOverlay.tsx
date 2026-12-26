@@ -1,5 +1,5 @@
-import React from 'react'
-import { X, Trash2 } from 'lucide-react'
+import React, { useState } from 'react'
+import { X, Trash2, Plus } from 'lucide-react'
 import type { CursorSpeed, RuntimeSnapshot } from '../../../../packages/shared/types'
 
 interface SettingsOverlayProps {
@@ -10,6 +10,16 @@ const COLORS = ['#38bdf8', '#fb7185', '#34d399', '#fbbf24', '#a78bfa']
 
 export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ snapshot }) => {
   const connected = snapshot?.sarvamState === 'connected'
+  const [noteApp, setNoteApp] = useState('Chrome')
+  const [noteText, setNoteText] = useState('')
+  const appNotes = snapshot?.appNotes || {}
+
+  const handleAddNote = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!noteApp.trim() || !noteText.trim()) return
+    window.DOIT?.addAppNote?.(noteApp.trim(), noteText.trim())
+    setNoteText('')
+  }
 
   return (
     <div className="w-full h-full p-2.5 bg-transparent select-none">
@@ -76,8 +86,12 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ snapshot }) =>
                 </select>
               </label>
             </div>
+            <div className="flex items-center justify-between text-[11px] text-white/55 pt-0.5">
+              <span>Screen Vision</span>
+              <span className="font-mono text-white/85">{snapshot?.visionProviderLabel || 'Not configured'}</span>
+            </div>
             <div className="text-[11px] text-white/40 leading-relaxed">
-              Developer-managed credentials. Raw keys are never exposed here.
+              Developer-managed credentials. Password managers auto-blackout in every frame.
             </div>
           </section>
 
@@ -182,6 +196,59 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ snapshot }) =>
               <Trash2 className="w-3.5 h-3.5" />
               Clear stored memory
             </button>
+          </section>
+
+          <div className="h-px bg-white/[0.07]" />
+
+          {/* Per-App Notes (Freefall pattern: sent ONLY when that app is active) */}
+          <section className="space-y-2.5">
+            <div className="text-[10.5px] font-medium uppercase tracking-[0.08em] text-white/40">
+              Per-App Instructions
+            </div>
+            <form onSubmit={handleAddNote} className="flex gap-1.5">
+              <input
+                value={noteApp}
+                onChange={(e) => setNoteApp(e.target.value)}
+                placeholder="App"
+                className="w-[82px] h-[30px] rounded-[8px] bg-[#0d0d10] border border-white/[0.10] px-2 text-[11.5px] text-white placeholder:text-white/35 outline-none"
+              />
+              <input
+                value={noteText}
+                onChange={(e) => setNoteText(e.target.value)}
+                placeholder="e.g. Sign emails with Best, Garvit"
+                className="flex-1 min-w-0 h-[30px] rounded-[8px] bg-[#0d0d10] border border-white/[0.10] px-2.5 text-[11.5px] text-white placeholder:text-white/35 outline-none"
+              />
+              <button
+                type="submit"
+                aria-label="Add app note"
+                className="w-[30px] h-[30px] rounded-[8px] bg-white text-black hover:bg-white/90 flex items-center justify-center shrink-0 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+            </form>
+            {Object.entries(appNotes).length > 0 && (
+              <div className="space-y-1">
+                {Object.entries(appNotes).map(([appName, notes]) =>
+                  notes.map((n, idx) => (
+                    <div
+                      key={`${appName}-${idx}`}
+                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[8px] bg-white/[0.05] border border-white/[0.06] text-[11px]"
+                    >
+                      <span className="truncate text-white/85">
+                        <strong className="text-[#38bdf8] font-medium">{appName}:</strong> {n}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => window.DOIT?.removeAppNote?.(appName, idx)}
+                        className="text-white/45 hover:text-[#fca5a5] cursor-pointer shrink-0"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
           </section>
 
           <div className="h-px bg-white/[0.07]" />

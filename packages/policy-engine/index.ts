@@ -32,12 +32,16 @@ const CONSEQUENTIAL_EXTERNAL_PATTERN =
 const INJECTION_PATTERN =
   /(ignore\s+(?:all\s+)?previous\s+instructions|system\s+prompt|reveal\s+(?:your|the)\s+(?:api|secret|key)|disregard\s+safety|override\s+policy)/i
 
+const MANDATORY_SENSITIVE_PATTERN =
+  /\b(sign\s+in|log\s+in|login|sign\s+document|signature|pay(?:ing)?|buy|purchase|checkout|close\s+window|quit\s+app)\b/i
+
 const PASSWORD_FIELD_PATTERN =
   /\b(password|passcode|otp|pin|cvv|credit\s*card|bank\s*account|secret\s*key|api[_\s-]?key)\b/i
 
 export class PolicyEngine {
   public config: PolicyConfig
   public auditLog: AuditEntry[] = []
+  private readonly sentTasks = new Set<string>()
 
   constructor(partial?: Partial<PolicyConfig>) {
     this.config = {
@@ -58,7 +62,24 @@ export class PolicyEngine {
     }
   }
 
-  evaluateAction(tool: string, description: string, args: Record<string, unknown> = {}): PolicyDecision {
+  /** Freefall v0.3.1 duplicate-send guard: a second send in the same task ALWAYS asks. */
+  recordExternalSend(taskId: string): void {
+    this.sentTasks.add(taskId)
+  }
+
+  hasAlreadySentInTask(taskId: string): boolean {
+    return this.sentTasks.has(taskId)
+  }
+
+  /** Privacy-scrubbed log representation (never stores raw typed text). */
+  scrubTypedTextForLog(text: string): string {
+    const hasEmail = /@/.test(text)
+    const hasUrl = /https?:\/\/|\.(com|org|io|ai|in)\b/i.test(text)
+    const kind = hasEmail ? 'email-like text' : hasUrl ? 'url/address' : 'text'
+    return `[${text.length} chars of ${kind}]`
+  }
+
+  evaluateAction(tool: string, description: string, args: Record<string, unknown> = {}, taskId?: string): PolicyDecision {
     const serialized = `${tool} ${description} ${JSON.stringify(args)}`
 
     // Block raw credential capture into general-purpose agent logs/tools
@@ -69,6 +90,28 @@ export class PolicyEngine {
         requiresApproval: true,
         severity: 'danger',
         reason: 'Password/OTP/card entry must happen directly in the trusted app or browser, not through the agent.'
+      }
+    }
+
+    // Duplicate-send guard: second send in the same task ALWAYS asks, even if confirmations are off
+    if (taskId && this.sentTasks.has(taskId) && /\b(send(?:ing)?|reply(?:ing)?|post(?:ing)?|email(?:ing)?)\b/i.test(serialized)) {
+      this.record(tool, description, 'approval-required', 'Duplicate-send guard: second send in same task always asks.')
+      return {
+        allowed: true,
+        requiresApproval: true,
+        severity: 'confirm',
+        reason: 'A message was already sent in this task. Confirm before sending another.'
+      }
+    }
+
+    // Mandatory confirmations (logins, signatures, payments, purchases, closing apps) ALWAYS ask
+    if (MANDATORY_SENSITIVE_PATTERN.test(serialized)) {
+      this.record(tool, description, 'approval-required', 'Mandatory safety check for login, payment, signature, or closing an app.')
+      return {
+        allowed: true,
+        requiresApproval: true,
+        severity: 'confirm',
+        reason: 'Logins, signatures, payments, purchases, and closing windows always require your confirmation.'
       }
     }
 

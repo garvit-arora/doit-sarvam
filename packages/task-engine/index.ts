@@ -30,6 +30,7 @@ export interface TaskEngineCallbacks {
   onApprovalNeeded: (approval: ApprovalRequest) => void
   onCursorHint: (hint: { x: number; y: number; label: string; active: boolean } | null) => void
   onAnnotation?: (annotation: Omit<ScreenAnnotation, 'id' | 'createdAt' | 'expiresAt'>) => void
+  getPerAppNotes?: (processName: string, windowTitle: string) => string[]
   getRuntimePrefs?: () => {
     mode: ExecutionMode
     cursorSpeed: CursorSpeed
@@ -45,12 +46,22 @@ export class TaskEngine {
   public paused = false
   private cancelledTasks = new Set<string>()
   public releaseInputsOnStop = true
+  private visualLoopActive = false
+  private pendingRedirect: string | null = null
 
   constructor(
     private freefall: FreefallAdapter,
     private callbacks: TaskEngineCallbacks,
     private sarvam?: SarvamProvider
   ) {}
+
+  isVisualLoopActive(): boolean {
+    return this.visualLoopActive
+  }
+
+  queueLiveRedirect(instruction: string): void {
+    this.pendingRedirect = instruction.trim()
+  }
 
   listTasks(): TaskRecord[] {
     return [...this.tasks.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
@@ -466,28 +477,45 @@ export class TaskEngine {
         return
       }
 
-      // If GEMINI_API_KEY or ANTHROPIC_API_KEY is configured, run the LIVE visual computer-use loop!
+      // If Azure OpenAI, Gemini, or Anthropic vision is configured, run the LIVE Agent Brain visual loop!
       if (hasVisionKey()) {
         const bounds = prefs?.selectedDisplayBounds || { x: 0, y: 0, width: 1536, height: 960 }
-        const loopRes = await runVisualComputerLoop(task.intent, {
-          onCursorHint: this.callbacks.onCursorHint,
-          onStepLog: (label) => {
-            step.title = label
-            this.callbacks.onTaskUpdate({ ...task })
-          },
-          isCancelled: () => this.cancelledTasks.has(task.id),
-          cursorSpeed: prefs?.cursorSpeed || 'fast',
-          display: {
-            id: 'active',
-            label: 'Active Display',
-            x: bounds.x,
-            y: bounds.y,
-            width: bounds.width,
-            height: bounds.height,
-            scaleFactor: 1,
-            primary: true
-          }
-        })
+        this.visualLoopActive = true
+        this.pendingRedirect = null
+        let loopRes: { ok: boolean; summary: string; screenshots: number }
+        try {
+          loopRes = await runVisualComputerLoop(task.intent, {
+            onCursorHint: this.callbacks.onCursorHint,
+            onStepLog: (label) => {
+              step.title = label
+              this.callbacks.onTaskUpdate({ ...task })
+            },
+            onAnnotate: this.callbacks.onAnnotation,
+            getPerAppNotes: this.callbacks.getPerAppNotes,
+            consumeRedirect: () => {
+              const r = this.pendingRedirect
+              this.pendingRedirect = null
+              return r
+            },
+            annotationColor: prefs?.annotationColor || '#38bdf8',
+            guideOnly: Boolean(step.args?.guideOnly),
+            isCancelled: () => this.cancelledTasks.has(task.id),
+            cursorSpeed: prefs?.cursorSpeed || 'fast',
+            display: {
+              id: 'active',
+              label: 'Active Display',
+              x: bounds.x,
+              y: bounds.y,
+              width: bounds.width,
+              height: bounds.height,
+              scaleFactor: 1,
+              primary: true
+            }
+          })
+        } finally {
+          this.visualLoopActive = false
+          this.pendingRedirect = null
+        }
         task.metrics.screenshots += loopRes.screenshots
         step.evidence = [verifyExternalIdentifier('confirmation', 'vision_loop', loopRes.summary)]
         step.durationMs = Date.now() - start

@@ -52,6 +52,56 @@ export const CursorOverlay: React.FC<CursorOverlayProps> = ({ snapshot }) => {
           )
         }
 
+        if (ann.kind === 'arrow') {
+          const x1 = ann.x * 100
+          const y1 = ann.y * 100
+          const x2 = (ann.x2 ?? Math.min(0.95, ann.x + 0.08)) * 100
+          const y2 = (ann.y2 ?? Math.max(0.05, ann.y - 0.06)) * 100
+          return (
+            <div key={ann.id} className="fixed inset-0 pointer-events-none">
+              <svg className="w-full h-full overflow-visible" viewBox="0 0 100 100" preserveAspectRatio="none">
+                <defs>
+                  <marker
+                    id={`arrow-${ann.id}`}
+                    viewBox="0 0 10 10"
+                    refX="7"
+                    refY="5"
+                    markerWidth="6"
+                    markerHeight="6"
+                    orient="auto-start-reverse"
+                  >
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill={ann.color} />
+                  </marker>
+                </defs>
+                <line
+                  x1={x1}
+                  y1={y1}
+                  x2={x2}
+                  y2={y2}
+                  stroke={ann.color}
+                  strokeWidth="0.45"
+                  strokeLinecap="round"
+                  markerEnd={`url(#arrow-${ann.id})`}
+                  style={{ filter: `drop-shadow(0 0 6px ${ann.color})` }}
+                />
+              </svg>
+              {ann.label && (
+                <div
+                  className="absolute -translate-x-1/2 -translate-y-full px-2.5 py-1 rounded-full text-[11.5px] font-semibold text-white whitespace-nowrap shadow-xl"
+                  style={{
+                    left: `${x1}%`,
+                    top: `${y1}%`,
+                    backgroundColor: '#000000',
+                    border: `1.5px solid ${ann.color}`
+                  }}
+                >
+                  {ann.label}
+                </div>
+              )}
+            </div>
+          )
+        }
+
         if (ann.kind === 'rect') {
           return (
             <div

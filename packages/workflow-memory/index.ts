@@ -9,6 +9,7 @@ interface PersistedMemoryState {
   enabled: boolean
   entries: MemoryEntry[]
   skills: ReusableSkill[]
+  appNotes?: Record<string, string[]>
 }
 
 export class WorkflowMemoryStore {
@@ -16,6 +17,7 @@ export class WorkflowMemoryStore {
   public enabled = true
   private entries: MemoryEntry[] = []
   private skills: ReusableSkill[] = []
+  private appNotes: Record<string, string[]> = {}
 
   constructor(storageDir?: string) {
     if (storageDir) {
@@ -67,9 +69,11 @@ export class WorkflowMemoryStore {
       this.enabled = parsed.enabled ?? true
       this.entries = Array.isArray(parsed.entries) ? parsed.entries : []
       this.skills = Array.isArray(parsed.skills) ? parsed.skills : []
+      this.appNotes = parsed.appNotes && typeof parsed.appNotes === 'object' ? parsed.appNotes : {}
     } catch {
       this.entries = []
       this.skills = []
+      this.appNotes = {}
     }
   }
 
@@ -79,7 +83,8 @@ export class WorkflowMemoryStore {
       const payload: PersistedMemoryState = {
         enabled: this.enabled,
         entries: this.entries.slice(0, 300),
-        skills: this.skills.slice(0, 100)
+        skills: this.skills.slice(0, 100),
+        appNotes: this.appNotes
       }
       writeFileSync(this.filePath, JSON.stringify(payload, null, 2), 'utf-8')
     } catch {
@@ -128,6 +133,49 @@ export class WorkflowMemoryStore {
 
   listEntries(): MemoryEntry[] {
     return this.entries
+  }
+
+  /** Freefall-style per-app custom notes (up to 10 apps, 5 notes each, sent ONLY when that app is active). */
+  getAppNotes(): Record<string, string[]> {
+    return { ...this.appNotes }
+  }
+
+  addAppNote(appName: string, note: string): Record<string, string[]> {
+    const key = appName.trim()
+    const clean = note.trim().slice(0, 240)
+    if (!key || !clean) return this.getAppNotes()
+    const existingKeys = Object.keys(this.appNotes)
+    if (!this.appNotes[key] && existingKeys.length >= 10) return this.getAppNotes()
+    const list = this.appNotes[key] ? [...this.appNotes[key]] : []
+    if (list.length < 5) {
+      list.push(clean)
+      this.appNotes[key] = list
+      this.save()
+    }
+    return this.getAppNotes()
+  }
+
+  removeAppNote(appName: string, index: number): Record<string, string[]> {
+    const key = appName.trim()
+    const list = this.appNotes[key]
+    if (!list) return this.getAppNotes()
+    list.splice(index, 1)
+    if (list.length === 0) delete this.appNotes[key]
+    this.save()
+    return this.getAppNotes()
+  }
+
+  getNotesForWindow(processName: string, windowTitle: string): string[] {
+    if (!this.enabled) return []
+    const hay = `${processName} ${windowTitle}`.toLowerCase()
+    const out: string[] = []
+    for (const [appKey, notes] of Object.entries(this.appNotes)) {
+      const k = appKey.toLowerCase().trim()
+      if (k && hay.includes(k)) {
+        out.push(...notes)
+      }
+    }
+    return out
   }
 
   deleteEntry(id: string): boolean {
