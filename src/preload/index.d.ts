@@ -49,6 +49,19 @@ export interface DoitAPI {
   removeAppNote?: (appName: string, index: number) => Promise<RuntimeSnapshot>
   listSkills: () => Promise<ReusableSkill[]>
   setStartup: (enabled: boolean) => Promise<RuntimeSnapshot>
+  setCompanionPrefs?: (patch: {
+    wakeWordEnabled?: boolean
+    quietMode?: boolean
+    replyLanguage?: 'auto' | 'en-IN' | 'hi-IN'
+  }) => Promise<RuntimeSnapshot>
+  setProfile?: (patch: {
+    name?: string
+    email?: string
+    phone?: string
+    city?: string
+    college?: string
+    resumePath?: string
+  }) => Promise<RuntimeSnapshot>
   runDemoTask: () => Promise<RuntimeSnapshot>
   setOnboardingDemo?: (active: boolean) => Promise<boolean>
   onSnapshot: (cb: (snap: RuntimeSnapshot) => void) => () => void

@@ -193,6 +193,7 @@ public class DoitNative {
   [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
   [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
   [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
   [DllImport("dwmapi.dll")] public static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref DOIT_MARGINS margins);
   public static IntPtr FindWindowByTitleContains(string needle) {
@@ -299,9 +300,9 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
           return $true
         }
 
-        # If Chrome/Edge/Spotify/Discord/VS Code is already running (even minimized), restore & bring to front immediately!
+        # If the app is already running (even minimized), restore and bring it forward instead of launching a second copy.
         $alreadyFocused = $false
-        if ($procGuess -in @('chrome', 'msedge', 'brave', 'firefox', 'code', 'spotify', 'discord', 'slack', 'teams', 'outlook', 'whatsapp', 'vlc')) {
+        if ($procGuess -and $procGuess -notmatch '^ms-') {
           $alreadyFocused = & $focusByProc $procGuess
         }
 
@@ -687,6 +688,56 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         if ($outBmp -ne $bmp) { $outBmp.Dispose() }
         $g.Dispose(); $bmp.Dispose(); $ms.Dispose()
       }
+      'win_window' {
+        $h = [DoitNative]::GetForegroundWindow()
+        $action = [string]$req.action
+        $screen = [System.Windows.Forms.Screen]::FromHandle($h)
+        $wa = $screen.WorkingArea
+        if ($action -eq 'left') {
+          [void][DoitNative]::ShowWindow($h, 9)
+          [void][DoitNative]::SetWindowPos($h, [IntPtr]::Zero, $wa.X, $wa.Y, [int]($wa.Width / 2), $wa.Height, 0x0040)
+        } elseif ($action -eq 'right') {
+          [void][DoitNative]::ShowWindow($h, 9)
+          [void][DoitNative]::SetWindowPos($h, [IntPtr]::Zero, $wa.X + [int]($wa.Width / 2), $wa.Y, [int]($wa.Width / 2), $wa.Height, 0x0040)
+        } elseif ($action -eq 'max') {
+          [void][DoitNative]::ShowWindow($h, 3)
+        } elseif ($action -eq 'min') {
+          [void][DoitNative]::ShowWindow($h, 6)
+        } elseif ($action -eq 'restore') {
+          [void][DoitNative]::ShowWindow($h, 9)
+        } elseif ($action -eq 'close') {
+          [void][DoitNative]::PostMessage($h, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
+        } elseif ($action -eq 'minimize_others') {
+          $keep = $h
+          $cb = [DoitNative+EnumWindowsProc]{
+            param($hWnd, $lp)
+            if ($hWnd -ne $keep -and [DoitNative]::IsWindowVisible($hWnd) -and -not [DoitNative]::IsIconic($hWnd)) {
+              $sb = New-Object System.Text.StringBuilder 256
+              [DoitNative]::GetWindowText($hWnd, $sb, 256) | Out-Null
+              if ($sb.Length -gt 0) { [void][DoitNative]::ShowWindow($hWnd, 6) }
+            }
+            return $true
+          }
+          [void][DoitNative]::EnumWindows($cb, [IntPtr]::Zero)
+        } elseif ($action -eq 'rect') {
+          $rc = New-Object DOIT_RECT
+          if ([DoitNative]::GetWindowRect($h, [ref]$rc)) {
+            $out.x = $rc.Left
+            $out.y = $rc.Top
+            $out.width = [Math]::Max(1, $rc.Right - $rc.Left)
+            $out.height = [Math]::Max(1, $rc.Bottom - $rc.Top)
+          } else {
+            $out.ok = $false
+            $out.error = 'Could not read the window bounds.'
+          }
+        } else {
+          $out.ok = $false
+          $out.error = "Unknown window action: $action"
+        }
+        $sbTitle = New-Object System.Text.StringBuilder 256
+        [DoitNative]::GetWindowText($h, $sbTitle, 256) | Out-Null
+        $out.title = $sbTitle.ToString()
+      }
       default {
         $out.ok = $false
         $out.error = "Unknown worker command: $cmd"
@@ -935,6 +986,50 @@ export async function stripWindowChromeWin32(hwnd: number): Promise<void> {
     await worker.call('strip_frame', { hwnd }, 3000)
   } catch {
     // ignore
+  }
+}
+
+export async function controlForegroundWindow(
+  action: 'left' | 'right' | 'max' | 'min' | 'restore' | 'close' | 'minimize_others'
+): Promise<WinActionResult> {
+  try {
+    const res = await worker.call('win_window', { action }, 4000)
+    return {
+      ok: Boolean(res.ok),
+      action: `window_${action}`,
+      summary: res.ok ? `Updated window "${String(res.title || 'active window')}".` : String(res.error || 'Window action failed.'),
+      error: res.ok ? undefined : String(res.error || 'Window action failed.')
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      action: `window_${action}`,
+      summary: 'Window action failed.',
+      error: err instanceof Error ? err.message : String(err)
+    }
+  }
+}
+
+export async function getForegroundWindowRect(): Promise<{
+  ok: boolean
+  x: number
+  y: number
+  width: number
+  height: number
+  title: string
+}> {
+  try {
+    const res = await worker.call('win_window', { action: 'rect' }, 3000)
+    return {
+      ok: Boolean(res.ok),
+      x: Number(res.x || 0),
+      y: Number(res.y || 0),
+      width: Number(res.width || 0),
+      height: Number(res.height || 0),
+      title: String(res.title || '')
+    }
+  } catch {
+    return { ok: false, x: 0, y: 0, width: 0, height: 0, title: '' }
   }
 }
 

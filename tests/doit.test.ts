@@ -43,6 +43,20 @@ import {
 } from '../packages/vision-agent/index.ts'
 import { matchInstantCommand, resetLastInstantCommand } from '../packages/command-grammar/index.ts'
 import {
+  isSafeUserPath,
+  lockedReplyLanguage,
+  matchCompanionAction,
+  moveUserFile,
+  parseWakeUtterance,
+  renameUserFile,
+  resolveUserFolder,
+  sortFolderByType,
+  undoFileChange
+} from '../packages/companion-actions/index.ts'
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import {
   clipSpoken,
   ConversationBrain,
   detectReplyLanguage,
@@ -58,7 +72,7 @@ import {
   shouldAnswerPendingAsk
 } from '../packages/brain/index.ts'
 import { AdaptiveVad } from '../src/renderer/src/lib/voiceVad.ts'
-import { applySpokenCorrection, looksUnfinishedUtterance, mergeVoicePieces, voiceHoldMs } from '../packages/shared/voiceTurn.ts'
+import { applySpokenCorrection, foldSpokenCommand, isDuplicateSpokenCommand, looksUnfinishedUtterance, mergeVoicePieces, voiceHoldMs } from '../packages/shared/voiceTurn.ts'
 import {
   downsampleFloat32To16k,
   encodePcm16ToWavBytes,
@@ -349,6 +363,10 @@ describe('DOIT Autonomous Personal Execution OS', () => {
     assert.equal(applySpokenCorrection('coffee at 2 actually 3'), 'coffee at 3')
     assert.equal(mergeVoicePieces('open gmail', 'no wait open chrome'), 'open chrome')
     assert.equal(looksUnfinishedUtterance('open chrome no wait'), true)
+    assert.equal(foldSpokenCommand('Open Notepad.'), 'open notepad')
+    assert.equal(isDuplicateSpokenCommand('open notepad', 'Open Notepad.', 400), true)
+    assert.equal(isDuplicateSpokenCommand('open notepad', 'open chrome', 400), false)
+    assert.equal(isDuplicateSpokenCommand('open notepad', 'open notepad', 2400), false)
 
     const quiet = new Int16Array(1600)
     for (let i = 0; i < quiet.length; i++) quiet[i] = Math.round(Math.sin(i / 8) * 1800)
@@ -947,5 +965,64 @@ describe('DOIT Autonomous Personal Execution OS', () => {
     } finally {
       await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())))
     }
+  })
+
+  it('matches companion actions for routines, clipboard, voice, files, and windows', () => {
+    assert.equal(matchCompanionAction('save this as a routine')?.kind, 'save_routine')
+    assert.equal(matchCompanionAction('summarize this')?.kind, 'clipboard')
+    assert.equal(matchCompanionAction('translate this to hindi')?.kind, 'clipboard')
+    assert.equal(matchCompanionAction('read this window')?.kind, 'read_screen')
+    assert.equal(matchCompanionAction('undo last action')?.kind, 'undo')
+    assert.equal(matchCompanionAction('what did you just do')?.kind, 'history')
+    assert.equal(matchCompanionAction('quiet mode')?.kind, 'quiet')
+    assert.equal(matchCompanionAction('always reply in hindi')?.kind, 'language')
+    assert.equal(matchCompanionAction('start dictation')?.kind, 'dictation')
+    assert.equal(matchCompanionAction('sort downloads')?.kind, 'files')
+    assert.equal(matchCompanionAction('put this window left')?.kind, 'window')
+    assert.equal(matchCompanionAction('put this on the left')?.kind, 'window')
+    assert.equal(matchCompanionAction('take a screenshot')?.kind, 'screenshot')
+    assert.equal(matchCompanionAction('read this pdf page')?.kind, 'read_screen')
+    assert.equal(matchCompanionAction('find file note.txt')?.kind, 'files')
+    assert.equal(matchCompanionAction('fill this form with my details')?.kind, 'profile_fill')
+    assert.equal(matchCompanionAction('open chrome and write an email'), null)
+    assert.equal(matchCompanionAction('find the first video'), null)
+    assert.equal(matchCompanionAction('go to gmail'), null)
+    assert.deepEqual(parseWakeUtterance('Hey DOIT open notepad'), { woke: true, rest: 'open notepad' })
+    assert.equal(parseWakeUtterance('open notepad').woke, false)
+    assert.equal(lockedReplyLanguage('hi-IN', 'en-IN'), 'hi-IN')
+    assert.equal(lockedReplyLanguage('auto', 'en-IN'), 'en-IN')
+  })
+
+  it('sorts only files inside a safe user folder', () => {
+    const home = mkdtempSync(join(tmpdir(), 'doit-home-'))
+    const downloads = resolveUserFolder('downloads', home)
+    mkdirSync(downloads, { recursive: true })
+    writeFileSync(join(home, 'Downloads', 'note.txt'), 'hello')
+    writeFileSync(join(home, 'Downloads', 'pic.png'), 'img')
+    assert.equal(isSafeUserPath(join(downloads, 'note.txt'), home), true)
+    assert.equal(isSafeUserPath('C:\\Windows\\notepad.exe', home), false)
+    const result = sortFolderByType(downloads, home)
+    assert.equal(result.moved, 2)
+    assert.equal(existsSync(join(downloads, 'Documents', 'note.txt')), true)
+    assert.equal(existsSync(join(downloads, 'Images', 'pic.png')), true)
+  })
+
+  it('undoes a rename and a move back to the original path', () => {
+    const home = mkdtempSync(join(tmpdir(), 'doit-undo-'))
+    const downloads = resolveUserFolder('downloads', home)
+    const documents = resolveUserFolder('documents', home)
+    mkdirSync(downloads, { recursive: true })
+    mkdirSync(documents, { recursive: true })
+    const original = join(downloads, 'note.txt')
+    writeFileSync(original, 'hello')
+    const renamed = renameUserFile(original, 'note-2.txt', home)
+    const restoredName = undoFileChange({ kind: 'file_rename', from: original, to: renamed }, home)
+    assert.equal(restoredName, original)
+    assert.equal(existsSync(original), true)
+    const moved = moveUserFile(original, documents, home)
+    const restoredMove = undoFileChange({ kind: 'file_move', from: original, to: moved }, home)
+    assert.equal(restoredMove, original)
+    assert.equal(existsSync(original), true)
+    assert.equal(existsSync(moved), false)
   })
 })

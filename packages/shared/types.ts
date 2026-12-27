@@ -147,6 +147,7 @@ export interface ReusableSkill {
   postconditions: string[]
   createdAt: string
   runCount: number
+  replayIntent?: string
 }
 
 export interface MemoryEntry {
@@ -210,4 +211,17 @@ export interface RuntimeSnapshot {
   visionProviderLabel: string
   cursorTarget: { x: number; y: number; label: string; active: boolean } | null
   annotations: ScreenAnnotation[]
+  wakeWordEnabled: boolean
+  quietMode: boolean
+  replyLanguage: 'auto' | 'en-IN' | 'hi-IN'
+  dictationActive: boolean
+  checklist: string[]
+  profile: {
+    name: string
+    email: string
+    phone: string
+    city: string
+    college: string
+    resumePath: string
+  }
 }

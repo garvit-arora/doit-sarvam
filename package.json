@@ -58,13 +58,23 @@
       "deleteAppDataOnUninstall": false
     },
     "appx": {
-      "applicationId": "Sarvam",
-      "displayName": "Sarvam",
-      "identityName": "Sarvam.IDE",
-      "publisher": "CN=00000000-0000-0000-0000-000000000000",
-      "publisherDisplayName": "Sarvam",
+      "applicationId": "DOIT",
+      "displayName": "DOIT",
+      "identityName": "GenomeLabs.DOIT",
+      "publisher": "CN=52CBE8DE-3585-474A-9288-056F3839A5F2",
+      "publisherDisplayName": "Genome Labs",
       "backgroundColor": "#0A0A0B",
-      "artifactName": "Sarvam-Store-${version}.appx"
+      "languages": [
+        "en-US"
+      ],
+      "capabilities": [
+        "runFullTrust",
+        "internetClient",
+        "microphone"
+      ],
+      "minVersion": "10.0.17763.0",
+      "maxVersionTested": "10.0.26100.0",
+      "artifactName": "DOIT-Store-${version}.msix"
     }
   },
   "dependencies": {

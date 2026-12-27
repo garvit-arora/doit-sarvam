@@ -216,6 +216,11 @@ export class WorkflowMemoryStore {
     return null
   }
 
+  matchReplaySkill(intent: string): ReusableSkill | null {
+    const skill = this.matchSkill(intent)
+    return skill?.replayIntent ? skill : null
+  }
+
   incrementSkillRun(id: string): void {
     const found = this.skills.find((s) => s.id === id)
     if (found) {

@@ -1,12 +1,48 @@
 // DOIT Main Process Runtime — connects Sarvam, Freefall, OpenClaw planner,
 // Policy engine, Workflow Memory, Task engine, displays, consent, annotations, and IPC.
 
-import { app, ipcMain, screen } from 'electron'
+import { app, clipboard, ipcMain, screen } from 'electron'
+import { mkdirSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { DOIT_STT_KEYTERMS, RealtimeSttSession, SarvamProvider } from '../../packages/sarvam-provider'
 import { FreefallAdapter } from '../../packages/freefall-adapter'
-import { pressHotkey, scrollWheel } from '../../packages/freefall-adapter/winDesktop'
-import { getActiveVisionProviderLabel } from '../../packages/vision-agent'
+import {
+  captureScreenBase64Png,
+  controlForegroundWindow,
+  focusProcessWindow,
+  getForegroundWindowRect,
+  pressHotkey,
+  resolveAllowedAppName,
+  scrollWheel,
+  typeTextIntoActiveWindow
+} from '../../packages/freefall-adapter/winDesktop'
+import { decideWithFailover, getActiveVisionProviderLabel, hasVisionKey } from '../../packages/vision-agent'
+import {
+  JsonFileStore,
+  defaultCompanionPrefs,
+  defaultCompanionProfile,
+  deleteUserFile,
+  findUserFiles,
+  languageLockInstruction,
+  listFolderFiles,
+  lockedReplyLanguage,
+  matchCompanionAction,
+  moveUserFile,
+  parseWakeUtterance,
+  profileFillInstruction,
+  profileSummary,
+  renameUserFile,
+  resolveNamedFile,
+  resolveUserFolder,
+  sortFolderByType,
+  undoFileChange,
+  zipFolder,
+  type CompanionMatch,
+  type CompanionPrefs,
+  type CompanionProfile,
+  type ReplyLanguageLock,
+  type UndoRecord
+} from '../../packages/companion-actions'
 import { matchInstantCommand } from '../../packages/command-grammar'
 import {
   CONVERSATION_IDLE_MS,
@@ -22,7 +58,14 @@ import {
   polishDisplayAnswer,
   shouldAnswerPendingAsk
 } from '../../packages/brain'
-import { applySpokenCorrection, mergeVoicePieces, voiceHoldMs } from '../../packages/shared/voiceTurn'
+import {
+  applySpokenCorrection,
+  foldSpokenCommand,
+  isDuplicateSpokenCommand,
+  isShortVoiceReply,
+  mergeVoicePieces,
+  voiceHoldMs
+} from '../../packages/shared/voiceTurn'
 import { PolicyEngine } from '../../packages/policy-engine'
 import { WorkflowMemoryStore } from '../../packages/workflow-memory'
 import { planResponsibility } from '../../packages/openclaw-adapter'
@@ -87,12 +130,25 @@ export class DoitRuntime {
   private realtimeStt: RealtimeSttSession | null = null
   private lastFinalTranscript = ''
   private lastFinalAt = 0
+  private lastAcceptedIntent = ''
+  private lastAcceptedAt = 0
+  private listenEpoch = 0
+  private listenLock: Promise<void> = Promise.resolve()
   private onboardingDemo = false
   private pendingVoiceText = ''
   private pendingVoiceTimer: NodeJS.Timeout | null = null
   private speakRepliesEnabled = true
   private speakSeq = 0
   private speakAbort: AbortController | null = null
+  private prefsStore: JsonFileStore<CompanionPrefs>
+  private profileStore: JsonFileStore<CompanionProfile>
+  public companionPrefs: CompanionPrefs = defaultCompanionPrefs()
+  public profile: CompanionProfile = defaultCompanionProfile()
+  public dictationActive = false
+  public checklist: string[] = []
+  private lastUndo: UndoRecord | null = null
+  private lastSavableIntent = ''
+  private replayingRoutine = false
 
   setSpeakingCallback(cb: (speaking: boolean) => void): void {
     this.onSpeakingChange = cb
@@ -112,6 +168,11 @@ export class DoitRuntime {
     this.freefall = new FreefallAdapter(join(app.getAppPath(), 'third-party', 'freefall'))
     this.policy = new PolicyEngine()
     this.memory = new WorkflowMemoryStore(storageDir)
+    this.prefsStore = new JsonFileStore(join(storageDir, 'doit-prefs.json'), defaultCompanionPrefs())
+    this.profileStore = new JsonFileStore(join(storageDir, 'doit-profile.json'), defaultCompanionProfile())
+    this.companionPrefs = this.prefsStore.load()
+    this.profile = this.profileStore.load()
+    this.speakRepliesEnabled = !this.companionPrefs.quietMode
     const displays = this.getDisplays()
     this.selectedDisplayId = displays.find((d) => d.primary)?.id || displays[0]?.id || ''
 
@@ -274,7 +335,13 @@ export class DoitRuntime {
       appNotes: this.memory.getAppNotes(),
       visionProviderLabel: getActiveVisionProviderLabel(),
       cursorTarget: this.cursorTarget,
-      annotations: this.annotations
+      annotations: this.annotations,
+      wakeWordEnabled: this.companionPrefs.wakeWordEnabled,
+      quietMode: this.companionPrefs.quietMode,
+      replyLanguage: this.companionPrefs.replyLanguage,
+      dictationActive: this.dictationActive,
+      checklist: [...this.checklist],
+      profile: { ...this.profile }
     }
   }
 
@@ -295,7 +362,7 @@ export class DoitRuntime {
   toggleListening(): void {
     if (this.micActive) {
       this.micActive = false
-      void this.stopRealtimeListen()
+      if (!this.companionPrefs.wakeWordEnabled) void this.stopRealtimeListen()
       this.setCompanion('idle', 'Ready')
     } else {
       this.micActive = true
@@ -317,6 +384,8 @@ export class DoitRuntime {
     this.windows.hideApprovalOverlay()
     this.clearAnnotations()
     this.taskEngine.stopTask()
+    this.dictationActive = false
+    this.checklist = []
     this.lastError = null
     this.setCompanion('idle', 'Stopped')
   }
@@ -326,10 +395,68 @@ export class DoitRuntime {
     if (!clean) return
     if (this.onboardingDemo) return
 
+    const folded = foldSpokenCommand(clean)
+    const now = Date.now()
+    if (
+      !this.activeApproval &&
+      !isShortVoiceReply(clean) &&
+      isDuplicateSpokenCommand(this.lastAcceptedIntent, folded, now - this.lastAcceptedAt)
+    ) {
+      return
+    }
+    if (!isShortVoiceReply(clean)) {
+      this.lastAcceptedIntent = folded
+      this.lastAcceptedAt = now
+    }
+
     // 1. Voice emergency stop ("stop", "ruko", "band karo", "cancel") halts everything immediately
     if (/^(stop|stop it|stop everything|ruko|band karo|cancel|abort)[!?. ]*$/i.test(clean)) {
       this.emergencyStop()
       return
+    }
+
+    if (this.dictationActive) {
+      const dictationCmd = matchCompanionAction(clean)
+      if (dictationCmd?.kind === 'dictation' && !dictationCmd.enabled) {
+        this.dictationActive = false
+        await this.replyToUser(clean, source, 'Dictation stopped.', 'Dictation stopped.')
+        return
+      }
+      if (!/^(stop dictation|end dictation|dictation band)[!?. ]*$/i.test(clean)) {
+        if (/\b(password|otp|passcode|pin)\b/i.test(clean)) {
+          await this.replyToUser(clean, source, 'I will not type passwords or one time codes.', 'I will not type passwords or one time codes.')
+          return
+        }
+        const typed = await typeTextIntoActiveWindow(clean.endsWith(' ') ? clean : `${clean} `)
+        this.lastUndo = { kind: 'hotkey', label: 'dictation', hotkey: '^z' }
+        await this.replyToUser(
+          clean,
+          source,
+          typed.ok ? 'Typed that into the current window.' : typed.summary,
+          typed.ok ? 'Typed that.' : typed.summary
+        )
+        return
+      }
+    }
+
+    const companion = matchCompanionAction(clean)
+    if (companion) {
+      await this.runCompanionAction(companion, clean, source)
+      return
+    }
+
+    if (!this.replayingRoutine) {
+      const skill = this.memory.matchReplaySkill(clean)
+      if (skill?.replayIntent) {
+        this.memory.incrementSkillRun(skill.id)
+        this.replayingRoutine = true
+        try {
+          await this.submitIntent(skill.replayIntent, source)
+        } finally {
+          this.replayingRoutine = false
+        }
+        return
+      }
     }
 
     if (this.brain.expireIfIdle()) {
@@ -379,6 +506,7 @@ export class DoitRuntime {
     this.taskQueue.push({ text: clean, source })
     this.lastError = null
     if (!this.queueRunning) {
+      this.queueRunning = true
       this.drainTaskQueue().catch(() => {})
     }
   }
@@ -477,7 +605,21 @@ export class DoitRuntime {
   }
 
   private holdVoicePrompt(text: string): void {
-    this.pendingVoiceText = mergeVoicePieces(this.pendingVoiceText, applySpokenCorrection(text))
+    const spoken = applySpokenCorrection(text)
+    if (this.companionPrefs.wakeWordEnabled && !this.micActive) {
+      const wake = parseWakeUtterance(spoken)
+      if (!wake.woke) return
+      this.micActive = true
+      this.windows.orbWin?.showInactive()
+      this.setCompanion('listening', 'Listening…')
+      if (!wake.rest) {
+        void this.replyToUser(spoken, 'voice', 'Yes?', 'Yes?')
+        return
+      }
+      this.pendingVoiceText = mergeVoicePieces(this.pendingVoiceText, wake.rest)
+    } else {
+      this.pendingVoiceText = mergeVoicePieces(this.pendingVoiceText, spoken)
+    }
     this.clearPendingVoice()
     const wait = voiceHoldMs(this.pendingVoiceText)
     this.setCompanion('listening', 'Listening…')
@@ -503,7 +645,7 @@ export class DoitRuntime {
     const id = this.speakSeq
     const abort = new AbortController()
     this.speakAbort = abort
-    const language = detectReplyLanguage(clean)
+    const language = lockedReplyLanguage(this.companionPrefs.replyLanguage, detectReplyLanguage(clean))
     try {
       let started = false
       for await (const chunk of this.sarvam.streamSpeak(clean, { language, signal: abort.signal })) {
@@ -616,7 +758,11 @@ export class DoitRuntime {
           let spoken = display
           if (this.sarvam.getConnectionState() === 'connected') {
             try {
-              const ans = await this.brain.answer(this.sarvam, next.text)
+              const ans = await this.brain.answer(
+                this.sarvam,
+                next.text,
+                languageLockInstruction(this.companionPrefs.replyLanguage)
+              )
               display = ans.display
               spoken = ans.spoken
             } catch {
@@ -668,7 +814,11 @@ export class DoitRuntime {
               continue
             }
             if (decision.kind !== 'desktop_action') {
-              const ans = await this.brain.answer(this.sarvam, next.text)
+              const ans = await this.brain.answer(
+                this.sarvam,
+                next.text,
+                languageLockInstruction(this.companionPrefs.replyLanguage)
+              )
               if (looksLikeClarifyingQuestion(ans.display) || looksLikeClarifyingQuestion(ans.spoken)) {
                 const question = ans.display || ans.spoken
                 const reply = await this.askBrainQuestion(
@@ -713,8 +863,12 @@ export class DoitRuntime {
           this.mode
         )
         this.memory.remember('workflow', next.text.slice(0, 48), `[${this.mode}] Planned ${task.steps.length} step(s)`)
+        this.lastSavableIntent = desktopIntent
+        this.checklist = task.steps.map((step) => step.title).filter(Boolean).slice(0, 6)
         this.emitSnapshot()
         const finished = await this.taskEngine.runTask(task)
+        this.checklist = []
+        this.lastUndo = { kind: 'hotkey', label: desktopIntent, hotkey: '^z' }
         const summary =
           finished.steps.length === 1 &&
           finished.status === 'COMPLETED' &&
@@ -737,6 +891,15 @@ export class DoitRuntime {
             void this.speakReply(summary)
           }
         }
+        if (finished.status === 'COMPLETED' && finished.steps.length >= 2 && this.lastSavableIntent) {
+          const save = await this.askBrainQuestion(
+            'Save this as a routine?',
+            'You can run it later by saying the same task.',
+            false,
+            ['Yes', 'No']
+          )
+          if (save.approved) this.saveCurrentRoutine(this.lastSavableIntent)
+        }
       }
     } finally {
       this.queueRunning = false
@@ -752,6 +915,10 @@ export class DoitRuntime {
       this.setCompanion('error', 'Mic consent required')
       return { transcript: '', live: false }
     }
+    if (this.realtimeStt?.isOpen()) {
+      this.setCompanion(this.micActive ? 'listening' : 'idle', this.micActive ? 'Listening…' : 'Ready')
+      return { transcript: '', live: true }
+    }
     this.setCompanion('processing', 'Transcribing…')
     try {
       const buf = Buffer.from(base64Audio, 'base64')
@@ -761,6 +928,10 @@ export class DoitRuntime {
         keyterms: DOIT_STT_KEYTERMS
       })
       console.log(`[DOIT STT] saaras:v4 (${res.languageCode}): "${res.transcript}"`)
+      if (this.realtimeStt?.isOpen()) {
+        this.setCompanion(this.micActive ? 'listening' : 'idle', this.micActive ? 'Listening…' : 'Ready')
+        return { transcript: '', live: true }
+      }
       if (res.transcript) {
         const spoken = applySpokenCorrection(res.transcript)
         this.holdVoicePrompt(spoken)
@@ -781,61 +952,459 @@ export class DoitRuntime {
     this.windows.orbWin?.webContents.send('doit:sttEvent', payload)
   }
 
+  private withListenLock<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.listenLock.then(fn, fn)
+    this.listenLock = run.then(
+      () => undefined,
+      () => undefined
+    )
+    return run
+  }
+
   async startRealtimeListen(): Promise<{ ok: boolean; live: boolean }> {
-    if (!this.micConsent && this.sarvam.getConnectionState() !== 'connected') {
-      return { ok: false, live: false }
-    }
-    try {
-      if (!this.realtimeStt) {
-        this.realtimeStt = new RealtimeSttSession(
-          () => this.sarvam.resolveApiKey(),
-          this.sarvam.config.baseUrl,
-          {
-            onSpeechStart: () => {
-              this.clearPendingVoice()
-              this.emitSttEvent({ type: 'speech' })
-            },
-            onPartial: (text) => {
-              this.clearPendingVoice()
-              this.emitSttEvent({ type: 'partial', text: applySpokenCorrection(text) || text })
-            },
-            onFinal: (text, language) => {
-              const spoken = applySpokenCorrection(text)
-              const now = Date.now()
-              if (spoken === this.lastFinalTranscript && now - this.lastFinalAt < 900) return
-              this.lastFinalTranscript = spoken
-              this.lastFinalAt = now
-              console.log(`[DOIT STT] realtime (${language || 'auto'}): "${spoken}"`)
-              if (spoken) this.emitSttEvent({ type: 'final', text: spoken })
-              if (spoken) this.holdVoicePrompt(spoken)
-            },
-            onError: (message, fatal) => {
-              console.error('[DOIT STT] realtime error:', message)
-              if (fatal) this.emitSttEvent({ type: 'offline' })
-            }
-          },
-          this.sarvam.usesGateway() ? this.sarvam.config.gatewayUrl : ''
-        )
+    return this.withListenLock(async () => {
+      if (!this.micConsent && this.sarvam.getConnectionState() !== 'connected') {
+        return { ok: false, live: false }
       }
-      await this.realtimeStt.start()
-      console.log('[DOIT STT] realtime listener ready')
-      return { ok: true, live: true }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      console.error('[DOIT STT] realtime start failed:', msg)
-      const session = this.realtimeStt
-      this.realtimeStt = null
-      if (session) await session.stop()
-      return { ok: false, live: false }
-    }
+      try {
+        const epoch = this.listenEpoch
+        if (!this.realtimeStt) {
+          this.realtimeStt = new RealtimeSttSession(
+            () => this.sarvam.resolveApiKey(),
+            this.sarvam.config.baseUrl,
+            {
+              onSpeechStart: () => {
+                if (epoch !== this.listenEpoch) return
+                this.clearPendingVoice()
+                this.emitSttEvent({ type: 'speech' })
+              },
+              onPartial: (text) => {
+                if (epoch !== this.listenEpoch) return
+                this.clearPendingVoice()
+                this.emitSttEvent({ type: 'partial', text: applySpokenCorrection(text) || text })
+              },
+              onFinal: (text, language) => {
+                if (epoch !== this.listenEpoch) return
+                const spoken = applySpokenCorrection(text)
+                const now = Date.now()
+                if (isDuplicateSpokenCommand(this.lastFinalTranscript, spoken, now - this.lastFinalAt)) return
+                this.lastFinalTranscript = spoken
+                this.lastFinalAt = now
+                console.log(`[DOIT STT] realtime (${language || 'auto'}): "${spoken}"`)
+                if (spoken) this.emitSttEvent({ type: 'final', text: spoken })
+                if (spoken) this.holdVoicePrompt(spoken)
+              },
+              onError: (message, fatal) => {
+                if (epoch !== this.listenEpoch) return
+                console.error('[DOIT STT] realtime error:', message)
+                if (fatal) this.emitSttEvent({ type: 'offline' })
+              }
+            },
+            this.sarvam.usesGateway() ? this.sarvam.config.gatewayUrl : ''
+          )
+        }
+        await this.realtimeStt.start()
+        console.log('[DOIT STT] realtime listener ready')
+        return { ok: true, live: true }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        console.error('[DOIT STT] realtime start failed:', msg)
+        const session = this.realtimeStt
+        this.realtimeStt = null
+        if (session) await session.stop()
+        return { ok: false, live: false }
+      }
+    })
   }
 
   async stopRealtimeListen(): Promise<void> {
-    this.clearPendingVoice()
-    this.pendingVoiceText = ''
-    const session = this.realtimeStt
-    this.realtimeStt = null
-    if (session) await session.stop()
+    return this.withListenLock(async () => {
+      this.listenEpoch += 1
+      this.clearPendingVoice()
+      this.pendingVoiceText = ''
+      const session = this.realtimeStt
+      this.realtimeStt = null
+      if (session) await session.stop()
+    })
+  }
+
+  private persistPrefs(): void {
+    this.prefsStore.save(this.companionPrefs)
+    this.emitSnapshot()
+  }
+
+  private saveCurrentRoutine(intent: string): void {
+    const clean = intent.trim()
+    if (!clean) return
+    const phrase = clean.toLowerCase().slice(0, 48)
+    this.memory.registerSkill({
+      name: clean.slice(0, 48),
+      description: `Replay: ${clean}`,
+      triggerPhrases: [phrase, `run ${phrase}`],
+      parameters: [],
+      steps: [],
+      preconditions: [],
+      postconditions: [],
+      replayIntent: clean
+    })
+    this.publishReply('answer', 'Saved', `Saved routine: ${clean}`)
+  }
+
+  private selectedBounds(): { x: number; y: number; width: number; height: number } | undefined {
+    const display = this.getDisplays().find((d) => d.id === this.selectedDisplayId)
+    return display ? { x: display.x, y: display.y, width: display.width, height: display.height } : undefined
+  }
+
+  private async readClipboardText(): Promise<string> {
+    let text = clipboard.readText().trim()
+    if (text) return text
+    await pressHotkey('^c')
+    await new Promise((resolve) => setTimeout(resolve, 180))
+    text = clipboard.readText().trim()
+    return text
+  }
+
+  private async askVision(question: string, imageBase64: string, mimeType: 'image/png' | 'image/jpeg'): Promise<string> {
+    if (!hasVisionKey()) return 'Screen reading needs vision access on this PC.'
+    const result = await decideWithFailover(
+      `${question}\nRead the screenshot and answer in plain language. Do not click or type. Return action done with the answer.`,
+      [],
+      {},
+      [],
+      [],
+      true,
+      imageBase64,
+      mimeType
+    )
+    const decision = result.decision
+    const fromBatch = decision.actions?.map((step) => step.answer).find(Boolean)
+    return String(decision.answer || fromBatch || decision.thought || decision.label || 'I could not read that screen.')
+  }
+
+  private async runCompanionAction(
+    action: CompanionMatch,
+    intent: string,
+    source: 'voice' | 'hotkey'
+  ): Promise<void> {
+    this.setCompanion('processing', 'Working…')
+    try {
+      if (action.kind === 'save_routine') {
+        if (!this.lastSavableIntent) {
+          await this.replyToUser(intent, source, 'Finish a task first, then say save this as a routine.', 'Finish a task first, then say save this as a routine.')
+          return
+        }
+        this.saveCurrentRoutine(this.lastSavableIntent)
+        return
+      }
+      if (action.kind === 'list_routines') {
+        const lines = this.memory
+          .listSkills()
+          .filter((skill) => skill.replayIntent)
+          .map((skill) => skill.name)
+        await this.replyToUser(
+          intent,
+          source,
+          lines.length ? lines.join('\n') : 'No saved routines yet.',
+          lines.length ? `You have ${lines.length} saved routine${lines.length === 1 ? '' : 's'}.` : 'No saved routines yet.'
+        )
+        return
+      }
+      if (action.kind === 'clipboard') {
+        const clip = await this.readClipboardText()
+        if (!clip) {
+          await this.replyToUser(intent, source, 'Select some text first, or copy it, then ask again.', 'Select some text first, then ask again.')
+          return
+        }
+        if (this.sarvam.getConnectionState() !== 'connected') {
+          await this.replyToUser(intent, source, 'I need a connection to rewrite or translate clipboard text.', 'I need a connection for that.')
+          return
+        }
+        const prompt =
+          action.op === 'summarize'
+            ? `Summarize this text in a few short sentences:\n\n${clip}`
+            : action.op === 'translate'
+              ? `Translate this text to ${action.targetLang || 'Hindi'}:\n\n${clip}`
+              : action.op === 'rewrite'
+                ? `Rewrite this text so it is shorter and clearer:\n\n${clip}`
+                : `Write a short reply to this message:\n\n${clip}`
+        const ans = await this.brain.answer(this.sarvam, prompt, languageLockInstruction(this.companionPrefs.replyLanguage))
+        if (action.op === 'reply') {
+          clipboard.writeText(ans.display)
+          await pressHotkey('^v')
+          this.lastUndo = { kind: 'hotkey', label: 'paste reply', hotkey: '^z' }
+        }
+        await this.replyToUser(intent, source, ans.display, ans.spoken)
+        return
+      }
+      if (action.kind === 'read_screen' || (action.kind === 'screenshot' && action.mode === 'read_text')) {
+        if (!this.screenConsent) {
+          await this.replyToUser(intent, source, 'Allow screen access first so I can read this window.', 'Allow screen access first.')
+          return
+        }
+        const cap = await captureScreenBase64Png(this.selectedBounds(), { format: 'jpeg', maxWidth: 1280 })
+        if (!cap.ok || !cap.base64Png) {
+          await this.replyToUser(intent, source, cap.error || 'I could not capture the screen.', 'I could not capture the screen.')
+          return
+        }
+        const answer = await this.askVision(
+          action.kind === 'read_screen' ? action.question : 'Copy the visible text from this screen.',
+          cap.base64Png,
+          cap.mimeType
+        )
+        if (action.kind === 'screenshot') clipboard.writeText(answer)
+        await this.replyToUser(intent, source, answer, answer)
+        return
+      }
+      if (action.kind === 'undo') {
+        const last = this.lastUndo
+        if (last?.kind === 'file_move' || last?.kind === 'file_rename') {
+          if (last.to && last.from) {
+            undoFileChange({ kind: last.kind, from: last.from, to: last.to }, app.getPath('home'))
+            this.lastUndo = null
+            await this.replyToUser(intent, source, `Moved it back to ${last.from}.`, 'Moved it back.')
+            return
+          }
+        }
+        if (last?.kind === 'screenshot' && last.to) {
+          try {
+            deleteUserFile(last.to)
+          } catch {
+            // fall through to normal undo
+          }
+          this.lastUndo = null
+          await this.replyToUser(intent, source, 'Removed the screenshot I just saved.', 'Removed the screenshot.')
+          return
+        }
+        await pressHotkey(last?.hotkey || '^z')
+        this.lastUndo = null
+        await this.replyToUser(intent, source, 'Undid the last action.', 'Undid the last action.')
+        return
+      }
+      if (action.kind === 'history') {
+        const lines = this.taskEngine
+          .listTasks()
+          .slice(0, 6)
+          .map((task) => `${task.intent} (${task.status.toLowerCase()})`)
+        await this.replyToUser(
+          intent,
+          source,
+          lines.length ? lines.join('\n') : 'No recent tasks yet.',
+          lines.length ? `Here are the last ${lines.length} tasks.` : 'No recent tasks yet.'
+        )
+        return
+      }
+      if (action.kind === 'quiet') {
+        this.companionPrefs.quietMode = action.enabled
+        this.speakRepliesEnabled = !action.enabled
+        if (action.enabled) this.stopSpeak()
+        this.persistPrefs()
+        await this.replyToUser(
+          intent,
+          source,
+          action.enabled ? 'Quiet mode is on. I will not speak replies.' : 'Quiet mode is off. I will speak replies again.',
+          action.enabled ? 'Quiet mode is on.' : 'Quiet mode is off.'
+        )
+        return
+      }
+      if (action.kind === 'language') {
+        this.companionPrefs.replyLanguage = action.lock
+        this.persistPrefs()
+        const label = action.lock === 'hi-IN' ? 'Hindi' : action.lock === 'en-IN' ? 'English' : 'your language'
+        await this.replyToUser(intent, source, `I will reply in ${label}.`, `I will reply in ${label}.`)
+        return
+      }
+      if (action.kind === 'wake') {
+        this.companionPrefs.wakeWordEnabled = action.enabled
+        this.persistPrefs()
+        await this.replyToUser(
+          intent,
+          source,
+          action.enabled ? 'Say Hey DOIT when you want me to listen.' : 'Hey DOIT wake is off. Use Ctrl+Shift+Space to start.',
+          action.enabled ? 'Wake word is on.' : 'Wake word is off.'
+        )
+        return
+      }
+      if (action.kind === 'dictation') {
+        this.dictationActive = action.enabled
+        this.emitSnapshot()
+        await this.replyToUser(
+          intent,
+          source,
+          action.enabled
+            ? 'Dictation is on. Speak, and I will type into the current window. Say stop dictation when you are done.'
+            : 'Dictation stopped.',
+          action.enabled ? 'Dictation is on.' : 'Dictation stopped.'
+        )
+        return
+      }
+      if (action.kind === 'files') {
+        await this.runFileAction(action.op, intent, source)
+        return
+      }
+      if (action.kind === 'window') {
+        await this.runWindowAction(action.op, action.target, intent, source)
+        return
+      }
+      if (action.kind === 'screenshot') {
+        if (!this.screenConsent) {
+          await this.replyToUser(intent, source, 'Allow screen access first so I can take a screenshot.', 'Allow screen access first.')
+          return
+        }
+        let bounds = this.selectedBounds()
+        if (action.mode === 'window') {
+          const rect = await getForegroundWindowRect()
+          if (rect.ok) bounds = { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+        }
+        const cap = await captureScreenBase64Png(bounds, { format: 'png' })
+        if (!cap.ok || !cap.base64Png) {
+          await this.replyToUser(intent, source, cap.error || 'Screenshot failed.', 'Screenshot failed.')
+          return
+        }
+        const dir = join(resolveUserFolder('pictures'), 'DOIT')
+        mkdirSync(dir, { recursive: true })
+        const file = join(dir, `doit-${Date.now()}.png`)
+        writeFileSync(file, Buffer.from(cap.base64Png, 'base64'))
+        this.lastUndo = { kind: 'screenshot', label: 'screenshot', to: file }
+        await this.replyToUser(intent, source, `Saved screenshot to ${file}.`, 'Screenshot saved.')
+        return
+      }
+      if (action.kind === 'profile_show') {
+        await this.replyToUser(intent, source, profileSummary(this.profile), 'Here is your saved profile.')
+        return
+      }
+      if (action.kind === 'profile_fill') {
+        if (!profileSummary(this.profile).includes(':')) {
+          await this.replyToUser(intent, source, 'Add your details in Settings first.', 'Add your details in Settings first.')
+          return
+        }
+        const ok = await this.askBrainQuestion(
+          'Fill this form with your saved details?',
+          'I will skip password and payment fields, and I will not submit the form.',
+          false,
+          ['Yes', 'No']
+        )
+        if (!ok.approved) {
+          await this.replyToUser(intent, source, 'Okay, I will not fill the form.', 'Okay, I will not fill the form.')
+          return
+        }
+        this.taskQueue.unshift({ text: profileFillInstruction(this.profile), source })
+        if (!this.queueRunning) void this.drainTaskQueue()
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      await this.replyToUser(intent, source, message, message)
+    }
+  }
+
+  private async runFileAction(
+    op: Extract<CompanionMatch, { kind: 'files' }>['op'],
+    intent: string,
+    source: 'voice' | 'hotkey'
+  ): Promise<void> {
+    const home = app.getPath('home')
+    if (op.type === 'list') {
+      const folder = resolveUserFolder(op.folder, home)
+      const files = listFolderFiles(folder)
+      await this.replyToUser(
+        intent,
+        source,
+        files.length ? files.join('\n') : `No files found in ${op.folder}.`,
+        files.length ? `I found ${files.length} files in ${op.folder}.` : `No files found in ${op.folder}.`
+      )
+      return
+    }
+    if (op.type === 'find') {
+      const roots = ['downloads', 'documents', 'desktop'].map((folder) => resolveUserFolder(folder, home))
+      const hits = findUserFiles(op.query, roots)
+      await this.replyToUser(
+        intent,
+        source,
+        hits.length ? hits.join('\n') : `I could not find ${op.query}.`,
+        hits.length ? `I found ${hits.length} matching file${hits.length === 1 ? '' : 's'}.` : `I could not find ${op.query}.`
+      )
+      return
+    }
+    if (op.type === 'sort') {
+      const folder = resolveUserFolder(op.folder, home)
+      const result = sortFolderByType(folder, home)
+      this.lastUndo = null
+      await this.replyToUser(
+        intent,
+        source,
+        `Sorted ${result.moved} file${result.moved === 1 ? '' : 's'} in ${op.folder}. Skipped ${result.skipped}.`,
+        `Sorted ${result.moved} files in ${op.folder}.`
+      )
+      return
+    }
+    if (op.type === 'rename') {
+      const from = resolveNamedFile(op.from, home)
+      if (!from) {
+        await this.replyToUser(intent, source, `I could not find ${op.from}.`, `I could not find ${op.from}.`)
+        return
+      }
+      const dest = renameUserFile(from, op.to, home)
+      this.lastUndo = { kind: 'file_rename', label: 'rename', from, to: dest }
+      await this.replyToUser(intent, source, `Renamed to ${dest}.`, 'Renamed the file.')
+      return
+    }
+    if (op.type === 'move') {
+      const from = resolveNamedFile(op.from, home)
+      if (!from) {
+        await this.replyToUser(intent, source, `I could not find ${op.from}.`, `I could not find ${op.from}.`)
+        return
+      }
+      const dest = moveUserFile(from, resolveUserFolder(op.folder, home), home)
+      this.lastUndo = { kind: 'file_move', label: 'move', from, to: dest }
+      await this.replyToUser(intent, source, `Moved to ${dest}.`, 'Moved the file.')
+      return
+    }
+    if (op.type === 'zip') {
+      const dest = await zipFolder(resolveUserFolder(op.folder, home), op.name, home)
+      await this.replyToUser(intent, source, `Created ${dest}.`, 'Created the zip file.')
+      return
+    }
+    const target = resolveNamedFile(op.target, home)
+    if (!target) {
+      await this.replyToUser(intent, source, `I could not find ${op.target}.`, `I could not find ${op.target}.`)
+      return
+    }
+    const ok = await this.askBrainQuestion(`Delete ${target}?`, 'This removes the file from disk.', false, ['Yes', 'No'])
+    if (!ok.approved) {
+      await this.replyToUser(intent, source, 'Okay, I left the file alone.', 'Okay, I left the file alone.')
+      return
+    }
+    deleteUserFile(target, home)
+    await this.replyToUser(intent, source, `Deleted ${target}.`, 'Deleted the file.')
+  }
+
+  private async runWindowAction(
+    op: Extract<CompanionMatch, { kind: 'window' }>['op'],
+    target: string | undefined,
+    intent: string,
+    source: 'voice' | 'hotkey'
+  ): Promise<void> {
+    if (op === 'switch') {
+      const cleaned = (target || '').replace(/^(the|my)\s+/i, '').trim()
+      const name = resolveAllowedAppName(`switch to ${cleaned}`) || cleaned
+      const focused = await focusProcessWindow(name === 'browser' ? 'chrome' : name)
+      await this.replyToUser(
+        intent,
+        source,
+        focused ? `Switched to ${name}.` : `I could not find an open window for ${name}.`,
+        focused ? `Switched to ${name}.` : `I could not find ${name}.`
+      )
+      return
+    }
+    if (op === 'close') {
+      const ok = await this.askBrainQuestion('Close this window?', 'This closes the current window.', false, ['Yes', 'No'])
+      if (!ok.approved) {
+        await this.replyToUser(intent, source, 'Okay, I left the window open.', 'Okay, I left the window open.')
+        return
+      }
+    }
+    const result = await controlForegroundWindow(op)
+    this.lastUndo = { kind: 'window', label: op }
+    await this.replyToUser(intent, source, result.ok ? result.summary : result.error || result.summary, result.ok ? 'Done.' : result.summary)
   }
 
   registerIpc(): void {
@@ -875,8 +1444,35 @@ export class DoitRuntime {
     })
     ipcMain.handle('doit:setSpeakReplies', (_, enabled: boolean) => {
       this.speakRepliesEnabled = Boolean(enabled)
+      this.companionPrefs.quietMode = !this.speakRepliesEnabled
+      this.prefsStore.save(this.companionPrefs)
       if (!this.speakRepliesEnabled) this.stopSpeak()
+      this.emitSnapshot()
       return this.speakRepliesEnabled
+    })
+    ipcMain.handle('doit:setCompanionPrefs', (_, patch: Partial<CompanionPrefs>) => {
+      this.companionPrefs = {
+        ...this.companionPrefs,
+        ...patch,
+        replyLanguage: (['auto', 'en-IN', 'hi-IN'] as ReplyLanguageLock[]).includes(
+          (patch.replyLanguage || this.companionPrefs.replyLanguage) as ReplyLanguageLock
+        )
+          ? ((patch.replyLanguage || this.companionPrefs.replyLanguage) as ReplyLanguageLock)
+          : this.companionPrefs.replyLanguage
+      }
+      if (typeof patch.quietMode === 'boolean') {
+        this.speakRepliesEnabled = !patch.quietMode
+        if (patch.quietMode) this.stopSpeak()
+      }
+      this.prefsStore.save(this.companionPrefs)
+      this.emitSnapshot()
+      return this.getSnapshot()
+    })
+    ipcMain.handle('doit:setProfile', (_, patch: Partial<CompanionProfile>) => {
+      this.profile = { ...this.profile, ...patch }
+      this.profileStore.save(this.profile)
+      this.emitSnapshot()
+      return this.getSnapshot()
     })
     ipcMain.handle('doit:stopSpeak', () => {
       this.stopSpeak()

@@ -174,3 +174,26 @@ export function mergeVoicePieces(prev: string, next: string): string {
   const merged = b.startsWith(a) ? right : a.includes(b) ? left : `${left} ${right}`
   return applySpokenCorrection(merged)
 }
+
+export function foldSpokenCommand(text: string): string {
+  return applySpokenCorrection(text)
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+export function isDuplicateSpokenCommand(
+  previous: string,
+  next: string,
+  elapsedMs: number,
+  windowMs = 1800
+): boolean {
+  const left = foldSpokenCommand(previous)
+  const right = foldSpokenCommand(next)
+  return Boolean(left && right && left === right && elapsedMs >= 0 && elapsedMs < windowMs)
+}
+
+export function isShortVoiceReply(text: string): boolean {
+  return /^(yes|yeah|yep|no|nope|haan|han|nahi|nahin|ok|okay)$/i.test(text.trim())
+}

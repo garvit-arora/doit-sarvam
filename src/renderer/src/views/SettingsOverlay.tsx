@@ -92,13 +92,48 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ snapshot }) =>
               <ToggleRow
                 label="Speak answers"
                 hint="Read replies out loud."
-                checked={speakReplies}
+                checked={speakReplies && !snapshot?.quietMode}
                 onChange={(val) => {
                   setSpeakReplies(val)
                   localStorage.setItem(SPEAK_REPLIES_KEY, val ? '1' : '0')
                   void window.DOIT?.setSpeakReplies?.(val)
                 }}
               />
+              <ToggleRow
+                label="Quiet mode"
+                hint="Listen and work, but do not speak replies."
+                checked={snapshot?.quietMode ?? false}
+                onChange={(val) => {
+                  setSpeakReplies(!val)
+                  localStorage.setItem(SPEAK_REPLIES_KEY, val ? '0' : '1')
+                  void window.DOIT?.setCompanionPrefs?.({ quietMode: val })
+                }}
+              />
+              <ToggleRow
+                label="Listen for Hey DOIT"
+                hint="Start a voice session by saying Hey DOIT. Ctrl+Shift+Space still works."
+                checked={snapshot?.wakeWordEnabled ?? false}
+                onChange={(val) => window.DOIT?.setCompanionPrefs?.({ wakeWordEnabled: val })}
+              />
+              <div className="doit-setting-block">
+                <div className="doit-setting-label mb-2">Reply language</div>
+                <div className="doit-seg grid-cols-3">
+                  {([
+                    ['auto', 'Auto'],
+                    ['en-IN', 'English'],
+                    ['hi-IN', 'Hindi']
+                  ] as const).map(([lock, label]) => (
+                    <button
+                      key={lock}
+                      type="button"
+                      onClick={() => window.DOIT?.setCompanionPrefs?.({ replyLanguage: lock })}
+                      className={`doit-seg-btn ${(snapshot?.replyLanguage || 'auto') === lock ? 'is-active' : ''}`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
               <div className="doit-setting-block">
                 <div className="doit-setting-label mb-2">How DOIT acts</div>
                 <div className="doit-seg grid-cols-2">
@@ -240,6 +275,35 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ snapshot }) =>
                 <span className="text-[12px] text-white/55 truncate max-w-[180px]">
                   {snapshot?.visionProviderLabel || 'Not configured'}
                 </span>
+              </div>
+            </div>
+          </section>
+
+          <section className="doit-section">
+            <div className="doit-section-label">Profile</div>
+            <div className="doit-card">
+              {(
+                [
+                  ['name', 'Name'],
+                  ['email', 'Email'],
+                  ['phone', 'Phone'],
+                  ['city', 'City'],
+                  ['college', 'College'],
+                  ['resumePath', 'Resume path']
+                ] as const
+              ).map(([key, label]) => (
+                <div key={key} className="doit-setting-block">
+                  <div className="doit-setting-label mb-2">{label}</div>
+                  <input
+                    key={`${key}-${snapshot?.profile?.[key] || ''}`}
+                    defaultValue={snapshot?.profile?.[key] || ''}
+                    onBlur={(e) => window.DOIT?.setProfile?.({ [key]: e.target.value })}
+                    className="doit-field w-full"
+                  />
+                </div>
+              ))}
+              <div className="doit-setting-block">
+                <div className="doit-onboard-hint">Used when you say fill this form with my details. Password fields are skipped.</div>
               </div>
             </div>
           </section>

@@ -147,6 +147,18 @@ export const TrayPopover: React.FC<TrayPopoverProps> = ({ snapshot }) => {
             </div>
           )}
 
+          {(snapshot?.tasks || []).length > 0 && (
+            <div className="doit-card p-3.5 space-y-2">
+              <div className="text-[13px] font-medium text-white">Recent tasks</div>
+              {(snapshot?.tasks || []).slice(0, 6).map((task) => (
+                <div key={task.id} className="flex items-center justify-between gap-2 text-[12px]">
+                  <span className="truncate text-white/85">{task.intent}</span>
+                  <span className="shrink-0 text-white/45">{task.status.toLowerCase()}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
           {!activeTask ? (
             <div className="doit-card p-3.5">
               <div className="text-[13px] font-medium text-white">Ready</div>

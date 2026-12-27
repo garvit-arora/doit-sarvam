@@ -696,7 +696,8 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
   // - Only encodes & sends genuine voice utterances (drops room noise/clicks locally in 0ms)
   // - Guards against self-interruption while Bulbul v3 is speaking, while allowing loud user barge-in!
   useEffect(() => {
-    if (!voiceSessionActive) {
+    const captureActive = voiceSessionActive || Boolean(snapshot?.wakeWordEnabled)
+    if (!captureActive) {
       setIsSpeaking(false)
       setAmp(0)
       setWaveBands(IDLE_BANDS)
@@ -743,6 +744,7 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
     const pendingStream: Int16Array[] = []
     let pendingStreamSamples = 0
     const pendingWavs: string[] = []
+    const pendingFallbackWavs: string[] = []
 
     const emitStreamFrames = (pcm16: Int16Array) => {
       if (!window.DOIT?.sttChunk) return
@@ -774,6 +776,14 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
         streamLive = Boolean(res?.ok)
         if (streamLive) {
           for (const chunk of pendingStream) emitStreamFrames(chunk)
+          pendingFallbackWavs.length = 0
+        } else {
+          while (pendingFallbackWavs.length > 0) {
+            const wav = pendingFallbackWavs.shift()
+            if (!wav) break
+            if (inFlightStt) pendingWavs.push(wav)
+            else sendWav(wav)
+          }
         }
         pendingStream.length = 0
         pendingStreamSamples = 0
@@ -832,6 +842,10 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
 
       const wavBytes = encodePcm16ToWavBytes(normalizePcm16Chunks(chunksToSend), 16000)
       const b64 = uint8ToBase64(wavBytes)
+      if (!streamSettled) {
+        pendingFallbackWavs.push(b64)
+        return
+      }
       if (inFlightStt) pendingWavs.push(b64)
       else sendWav(b64)
     }
@@ -942,7 +956,7 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
             const bargeThreshold = Math.max(0.12, vad.getNoiseFloor() * 4.5)
             if (rms >= bargeThreshold && speechBandRatio >= 0.45) {
               if (bargeInSince === 0) bargeInSince = now
-              if (now - bargeInSince >= 260) {
+              if (now - bargeInSince >= 160) {
                 bargeInSince = 0
                 ttsPlayerRef.current.stop()
                 ttsAudioRef.current?.pause()
@@ -1029,7 +1043,7 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
       audioCtxRef.current = null
       window.DOIT?.setSpeakingState?.(false)
     }
-  }, [voiceSessionActive, micDeviceId])
+  }, [voiceSessionActive, micDeviceId, snapshot?.wakeWordEnabled])
 
   const dismissVoiceTip = () => {
     setShowVoiceTip(false)
@@ -1478,6 +1492,20 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
               }}
             />
           </div>
+        </div>
+      )}
+
+      {(snapshot?.checklist?.length || 0) > 0 && isWorking && !showOnboarding && (
+        <div
+          data-interactive="true"
+          className={`fixed right-4 z-30 doit-glass rounded-[14px] px-3.5 py-3 w-[260px] ${resultText || snapshot?.activeApproval ? 'bottom-36' : 'bottom-4'}`}
+        >
+          <div className="text-[12px] font-medium text-white/70 mb-1.5">Working through</div>
+          {(snapshot?.checklist || []).map((step, idx) => (
+            <div key={`${step}-${idx}`} className="text-[12.5px] text-white/90 leading-snug">
+              {idx + 1}. {step}
+            </div>
+          ))}
         </div>
       )}
 

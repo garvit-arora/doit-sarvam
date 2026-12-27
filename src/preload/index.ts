@@ -41,6 +41,8 @@ const api = {
   removeAppNote: (appName: string, index: number) => ipcRenderer.invoke('doit:removeAppNote', appName, index),
   listSkills: () => ipcRenderer.invoke('doit:listSkills'),
   setStartup: (enabled: boolean) => ipcRenderer.invoke('doit:setStartup', enabled),
+  setCompanionPrefs: (patch: Record<string, unknown>) => ipcRenderer.invoke('doit:setCompanionPrefs', patch),
+  setProfile: (patch: Record<string, unknown>) => ipcRenderer.invoke('doit:setProfile', patch),
   runDemoTask: () => ipcRenderer.invoke('doit:runDemoTask'),
   setOnboardingDemo: (active: boolean) => ipcRenderer.invoke('doit:setOnboardingDemo', active),
   onSnapshot: (cb: (snap: unknown) => void) => {

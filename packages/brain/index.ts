@@ -325,13 +325,14 @@ export class ConversationBrain {
     return parseBrainDecision(routed.content, userText)
   }
 
-  async answer(sarvam: SarvamProvider, userText: string): Promise<BrainAnswer> {
+  async answer(sarvam: SarvamProvider, userText: string, languageHint = ''): Promise<BrainAnswer> {
     const ans = await sarvam.chat(
       [
         {
           role: 'system',
           content: [
             DOIT_BRAIN_SYSTEM,
+            languageHint,
             'Answer the user helpfully and accurately.',
             'Return ONLY JSON: {"display":"clear on-screen answer, 2-6 sentences, plain text","spoken":"natural spoken version, 1-3 sentences, no markdown"}',
             'Lead with the answer. No filler openers. If the user asked for a list, keep the display readable with short lines separated by newlines.',
