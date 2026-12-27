@@ -11,10 +11,10 @@ export default function App() {
             <h1>
               Move your mouse <span>and DOIT waits.</span>
             </h1>
-            <p className="description">The moment you interrupt, DOIT pauses automatically until your mouse stays still — then captures the fresh screen and resumes right from where you left off.</p>
+            <p className="description">If you move the mouse, DOIT stops and waits. When you stop moving, it looks at the screen again and continues from where it left off.</p>
           </div>
           <ul>
-            {['Auto-Pause on Move', 'Fresh Re-Capture', 'Instant Emergency Stop'].map((t) => (
+            {['Pauses when you move', 'Looks at the screen again', 'Stops right away'].map((t) => (
               <li key={t}>
                 <svg width="18" height="14" viewBox="0 0 18 14">
                   <path d="M1 6.76 6.33 12 17 1" stroke="currentColor" strokeWidth="2.25" fill="none" />

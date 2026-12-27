@@ -2,57 +2,57 @@
   [
     {
       "width": 540,
-      "name": "DOIT \u00b7 Voice",
-      "handle": "@saaras_v4",
-      "text": "248 ms live Hindi, English, and Hinglish transcription using adaptive noise-filtered VAD straight into Sarvam Saaras v4.",
+      "name": "DOIT Voice",
+      "handle": "@doit_voice",
+      "text": "It can hear Hindi, English, and Hinglish in about a quarter of a second, even with some background noise.",
       "image": "https://assets.21st.dev/42nd/studio/dea780c4496448f7d08775b265ba19afd6925165b844bdd64ac2766dda19ef25/avatars/floguo.jpeg",
       "href": "https://github.com/garvit-arora/doit-sarvam"
     },
     {
       "width": 475,
-      "name": "DOIT \u00b7 Speed",
-      "handle": "@win32_daemon",
-      "text": "Replaced cold PowerShell spawns with a warm P/Invoke worker: foreground window checks dropped from 875 ms to 14 ms (62.5\u00d7).",
+      "name": "DOIT Speed",
+      "handle": "@doit_speed",
+      "text": "Window checks used to take 875 ms. With one helper kept running, they now take about 14 ms.",
       "image": "https://assets.21st.dev/42nd/studio/dea780c4496448f7d08775b265ba19afd6925165b844bdd64ac2766dda19ef25/avatars/mrdanielfeo.jpeg",
       "href": "https://github.com/garvit-arora/doit-sarvam"
     },
     {
       "width": 475,
-      "name": "DOIT \u00b7 Control",
-      "handle": "@vision_loop",
-      "text": "No URL deep-link cheats. Opens Chrome, hits Ctrl+L, types mail.google.com, presses real Enter, clicks Compose, and fills the email.",
+      "name": "DOIT Control",
+      "handle": "@doit_control",
+      "text": "It opens Chrome, goes to Gmail, clicks Compose, and fills the email the same way a person would.",
       "image": "https://assets.21st.dev/42nd/studio/dea780c4496448f7d08775b265ba19afd6925165b844bdd64ac2766dda19ef25/avatars/web3emm.jpeg",
       "href": "https://github.com/garvit-arora/doit-sarvam"
     },
     {
       "width": 390,
-      "name": "DOIT \u00b7 Safety",
-      "handle": "@policy_engine",
-      "text": "Password and OTP typing blocked, approval required before sending or deleting, and Ctrl+Shift+X releases all held keys in 36 ms.",
+      "name": "DOIT Safety",
+      "handle": "@doit_safety",
+      "text": "It will not type passwords or one time codes. Sending or deleting waits for your OK. Ctrl+Shift+X stops it.",
       "image": "https://assets.21st.dev/42nd/studio/dea780c4496448f7d08775b265ba19afd6925165b844bdd64ac2766dda19ef25/avatars/Skytrackr.jpeg",
       "href": "https://github.com/garvit-arora/doit-sarvam"
     },
     {
       "width": 540,
-      "name": "DOIT \u00b7 Interrupt",
-      "handle": "@auto_pause",
-      "text": "Move your mouse while DOIT is working and it automatically pauses until you stop, then re-captures the fresh screen.",
+      "name": "DOIT Interrupt",
+      "handle": "@doit_pause",
+      "text": "Move your mouse while DOIT is working and it pauses. When you stop, it looks at the screen again and continues.",
       "image": "https://assets.21st.dev/42nd/studio/dea780c4496448f7d08775b265ba19afd6925165b844bdd64ac2766dda19ef25/avatars/dappdesigner.png",
       "href": "https://github.com/garvit-arora/doit-sarvam"
     },
     {
       "width": 475,
-      "name": "DOIT \u00b7 Glass UI",
-      "handle": "@right_peek",
-      "text": "Peeks out gently from the right edge of Windows 11, expands next to where you click, and keeps transparent space click-through.",
+      "name": "DOIT Overlay",
+      "handle": "@doit_overlay",
+      "text": "It sits on the right edge of Windows, opens next to where you click, and lets you click through the empty space.",
       "image": "https://assets.21st.dev/42nd/studio/dea780c4496448f7d08775b265ba19afd6925165b844bdd64ac2766dda19ef25/avatars/m1guelpf.jpeg",
       "href": "https://github.com/garvit-arora/doit-sarvam"
     },
     {
       "width": 475,
-      "name": "DOIT \u00b7 Brain",
-      "handle": "@sarvam_105b",
-      "text": "165 ms fast reasoning responses via sarvam-105b-conversations with zero third-party AI provider menus exposed.",
+      "name": "DOIT Brain",
+      "handle": "@doit_brain",
+      "text": "Replies come back quickly, and you do not have to pick from a pile of AI provider menus.",
       "image": "https://assets.21st.dev/42nd/studio/dea780c4496448f7d08775b265ba19afd6925165b844bdd64ac2766dda19ef25/avatars/shivnull.jpeg",
       "href": "https://github.com/garvit-arora/doit-sarvam"
     }
@@ -60,65 +60,65 @@
   [
     {
       "width": 400,
-      "name": "DOIT \u00b7 Tests",
-      "handle": "@verified_run",
-      "text": "12 / 12 automated unit tests passing in 63 ms covering policy guardrails, coordinate scaling, hotkey normalization, and VAD.",
+      "name": "DOIT Tests",
+      "handle": "@doit_tests",
+      "text": "The safety checks, screen coordinates, shortcuts, and voice detection all passed in the automated tests.",
       "image": "https://assets.21st.dev/42nd/studio/dea780c4496448f7d08775b265ba19afd6925165b844bdd64ac2766dda19ef25/avatars/____zine____.jpeg",
       "href": "https://github.com/garvit-arora/doit-sarvam"
     },
     {
       "width": 470,
-      "name": "DOIT \u00b7 Voice",
-      "handle": "@saaras_v4",
-      "text": "248 ms live Hindi, English, and Hinglish transcription using adaptive noise-filtered VAD straight into Sarvam Saaras v4.",
+      "name": "DOIT Voice",
+      "handle": "@doit_voice",
+      "text": "It can hear Hindi, English, and Hinglish in about a quarter of a second, even with some background noise.",
       "image": "https://assets.21st.dev/42nd/studio/dea780c4496448f7d08775b265ba19afd6925165b844bdd64ac2766dda19ef25/avatars/liquiddensity.jpeg",
       "href": "https://github.com/garvit-arora/doit-sarvam"
     },
     {
       "width": 390,
-      "name": "DOIT \u00b7 Speed",
-      "handle": "@win32_daemon",
-      "text": "Replaced cold PowerShell spawns with a warm P/Invoke worker: foreground window checks dropped from 875 ms to 14 ms (62.5\u00d7).",
+      "name": "DOIT Speed",
+      "handle": "@doit_speed",
+      "text": "Window checks used to take 875 ms. With one helper kept running, they now take about 14 ms.",
       "image": "https://assets.21st.dev/42nd/studio/dea780c4496448f7d08775b265ba19afd6925165b844bdd64ac2766dda19ef25/avatars/tanishqxyz.jpeg",
       "href": "https://github.com/garvit-arora/doit-sarvam"
     },
     {
       "width": 475,
-      "name": "DOIT \u00b7 Control",
-      "handle": "@vision_loop",
-      "text": "No URL deep-link cheats. Opens Chrome, hits Ctrl+L, types mail.google.com, presses real Enter, clicks Compose, and fills the email.",
+      "name": "DOIT Control",
+      "handle": "@doit_control",
+      "text": "It opens Chrome, goes to Gmail, clicks Compose, and fills the email the same way a person would.",
       "image": "https://assets.21st.dev/42nd/studio/dea780c4496448f7d08775b265ba19afd6925165b844bdd64ac2766dda19ef25/avatars/i_bogun.jpeg",
       "href": "https://github.com/garvit-arora/doit-sarvam"
     },
     {
       "width": 620,
-      "name": "DOIT \u00b7 Safety",
-      "handle": "@policy_engine",
-      "text": "Password and OTP typing blocked, approval required before sending or deleting, and Ctrl+Shift+X releases all held keys in 36 ms.",
+      "name": "DOIT Safety",
+      "handle": "@doit_safety",
+      "text": "It will not type passwords or one time codes. Sending or deleting waits for your OK. Ctrl+Shift+X stops it.",
       "image": "https://assets.21st.dev/42nd/studio/dea780c4496448f7d08775b265ba19afd6925165b844bdd64ac2766dda19ef25/avatars/artignatyev.jpeg",
       "href": "https://github.com/garvit-arora/doit-sarvam"
     },
     {
       "width": 540,
-      "name": "DOIT \u00b7 Interrupt",
-      "handle": "@auto_pause",
-      "text": "Move your mouse while DOIT is working and it automatically pauses until you stop, then re-captures the fresh screen.",
+      "name": "DOIT Interrupt",
+      "handle": "@doit_pause",
+      "text": "Move your mouse while DOIT is working and it pauses. When you stop, it looks at the screen again and continues.",
       "image": "https://assets.21st.dev/42nd/studio/dea780c4496448f7d08775b265ba19afd6925165b844bdd64ac2766dda19ef25/avatars/ClayOglesby.jpeg",
       "href": "https://github.com/garvit-arora/doit-sarvam"
     },
     {
       "width": 540,
-      "name": "DOIT \u00b7 Glass UI",
-      "handle": "@right_peek",
-      "text": "Peeks out gently from the right edge of Windows 11, expands next to where you click, and keeps transparent space click-through.",
+      "name": "DOIT Overlay",
+      "handle": "@doit_overlay",
+      "text": "It sits on the right edge of Windows, opens next to where you click, and lets you click through the empty space.",
       "image": "https://assets.21st.dev/42nd/studio/dea780c4496448f7d08775b265ba19afd6925165b844bdd64ac2766dda19ef25/avatars/g1sh.jpeg",
       "href": "https://github.com/garvit-arora/doit-sarvam"
     },
     {
       "width": 475,
-      "name": "DOIT \u00b7 Brain",
-      "handle": "@sarvam_105b",
-      "text": "165 ms fast reasoning responses via sarvam-105b-conversations with zero third-party AI provider menus exposed.",
+      "name": "DOIT Brain",
+      "handle": "@doit_brain",
+      "text": "Replies come back quickly, and you do not have to pick from a pile of AI provider menus.",
       "image": "https://assets.21st.dev/42nd/studio/dea780c4496448f7d08775b265ba19afd6925165b844bdd64ac2766dda19ef25/avatars/AdamWaterhous10.jpeg",
       "href": "https://github.com/garvit-arora/doit-sarvam"
     }

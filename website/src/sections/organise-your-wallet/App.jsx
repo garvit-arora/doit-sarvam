@@ -10,7 +10,7 @@ export default function App() {
         </div>
         <div className="copy">
           <h1 id="wallet-heading">Queue Multiple Tasks</h1>
-          <p>Speak or type follow-up tasks back-to-back without waiting for the first one to finish. DOIT queues them in order, tracks every step cleanly, and keeps your screen uncluttered.</p>
+          <p>You can give the next task before the first one finishes. DOIT lines them up, works through them in order, and keeps the screen easy to follow.</p>
         </div>
       </section>
     </main>

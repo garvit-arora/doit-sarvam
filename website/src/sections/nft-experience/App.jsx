@@ -79,7 +79,7 @@ export default function App() {
           <p className="eyebrow">Native</p>
           <div className="intro">
             <h1>The best way to control every app.</h1>
-            <p>Operate real desktop software like a fast human. DOIT sees what is on screen, moves the visible cursor, clicks real buttons, and types cleanly.</p>
+            <p>DOIT uses your real apps the way you would. It looks at the screen, moves the cursor, clicks buttons, and types.</p>
           </div>
           <ul className="formats">
             {labels.map((label, i) => (

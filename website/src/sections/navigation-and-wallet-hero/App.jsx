@@ -57,8 +57,8 @@ export default function App(){
       <section id="join">
         <Artwork/>
         <div className="hero-copy">
-          <h1><span>Your</span> <span>voice-first</span><br/><span>desktop</span> <span>agent.</span></h1>
-          <p>Speak in English, Hindi, or Hinglish on Windows.<br/>Getting everyday tasks done has never been so simple.</p>
+          <h1><span>Talk</span> <span>to</span> <span>your</span><br/><span>Windows</span> <span>PC.</span></h1>
+          <p>Speak in English, Hindi, or Hinglish.<br/>DOIT listens, then does the work on your screen.</p>
           <div className="hero-actions">
             <a className="pill dark" href={DOIT_DOWNLOAD_URL}><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M2 3.5L10.5 2.3V11.5H2V3.5ZM11.5 2.1L22 0.7V11.5H11.5V2.1ZM2 12.5H10.5V21.7L2 20.5V12.5ZM11.5 12.5H22V23.3L11.5 21.9V12.5Z"/></svg>Download</a>
           </div>

@@ -38,7 +38,7 @@ export default function App() {
             <div className="easy-art">
               <LoopVideo clip={MEDIA.speak} label="Person speaking to a laptop" />
             </div>
-            <Caption name="Easy">Speak naturally or type. DOIT opens apps, clicks buttons, and finishes tasks.</Caption>
+            <Caption name="Easy">Speak or type what you need. DOIT opens apps, clicks buttons, and finishes the task.</Caption>
           </article>
           <article className="panel secure">
             <div className="secure-art">
@@ -68,9 +68,9 @@ export default function App() {
               </div>
             </div>
             <Caption name="Fast">
-              Warm Win32 speed.
+              Window checks take about 14 ms.
               <br />
-              14 ms window checks, 165 ms reasoning.
+              Replies come back in about 165 ms.
             </Caption>
           </article>
           <article className="panel powerful">
@@ -80,7 +80,7 @@ export default function App() {
                   ate <span>ℹ</span>
                 </div>
                 <div className="speed-text" key={speed}>
-                  <strong>{['Dry-Run', 'Guide', 'Drive'][speed]}</strong>
+                  <strong>{['Preview', 'Guide', 'Drive'][speed]}</strong>
                   <span>~ {seconds} Secs</span>
                 </div>
                 <div className="speed-icons">

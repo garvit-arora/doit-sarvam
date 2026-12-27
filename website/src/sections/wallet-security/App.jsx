@@ -42,8 +42,8 @@ export default function App() {
     <div className="security-copy">
       <p className="eyebrow">Secure</p>
       <div className="description">
-        <h1 id="security-title">Relentless guardrails. <span>Restful ease.</span></h1>
-        <p>DOIT enforces strict permission boundaries in code. Passwords and OTPs are blocked, consequential actions pause for approval, and Ctrl+Shift+X releases every held key immediately.</p>
+        <h1 id="security-title">It asks before it acts. <span>You stay in control.</span></h1>
+        <p>DOIT will not type passwords or one time codes. If a step could send or delete something, it waits for your OK. Press Ctrl+Shift+X to stop everything.</p>
       </div>
       <ul>{benefits.map(benefit => <li key={benefit}><svg width="18" height="14" viewBox="0 0 18 14" fill="none" aria-hidden="true"><path d="M1 6.76191L6.33333 12L17 1" stroke="currentColor" strokeWidth="2.25"/></svg><span>{benefit}</span></li>)}</ul>
     </div>

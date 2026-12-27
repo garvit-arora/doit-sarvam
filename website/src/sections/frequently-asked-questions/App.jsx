@@ -1,9 +1,9 @@
 import {useState} from 'react';
 const questions = ['Is DOIT safe?', 'Do I need to enter an API key?', 'Which languages and models work?'];
 const answers = [
-<>Yes. Nothing is captured or transmitted before you grant microphone and screen consent. Password/OTP typing is blocked, sending or destructive actions require approval, and pressing Ctrl+Shift+X stops everything and releases held keys immediately.</>,
-<>No. End users never need to paste an API key or buy credits. DOIT routes requests through Genome Labs’ managed gateway with rate limits and usage quotas — raw master keys are never embedded in the app.</>,
-<>DOIT supports English, Hindi, and Hinglish voice via Sarvam saaras:v4 (248 ms), fast reasoning via sarvam-105b-conversations (165 ms), voice output via bulbul:v3, and pluggable visual grounding via Azure OpenAI (gpt-6.2-sol), Gemini (gemini-3.5-flash-lite), or Claude.</>
+<>Yes. DOIT only uses your microphone and screen after you allow it. It will not type passwords or one time codes. If it is about to send a message or do something hard to undo, it asks you first. Press Ctrl+Shift+X anytime to stop everything.</>,
+<>No. Download DOIT and start using it. You do not need to paste a key or buy credits. Bugg Off keeps those private keys on its own server, not inside the app.</>,
+<>You can talk to DOIT in English, Hindi, or Hinglish. It listens, thinks, and speaks back. It can also look at your screen so it knows what you are working on.</>
 ];
 export default function App(){
  const [open,setOpen]=useState(null);

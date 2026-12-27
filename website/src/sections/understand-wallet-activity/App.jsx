@@ -11,7 +11,7 @@ export default function App() {
             <h1>
               Desktop actions you <span>can always see.</span>
             </h1>
-            <p className="description">Every click, hotkey, scroll, and typed phrase shows a smooth visible cursor halo and concise status pill — zero hidden background guesswork.</p>
+            <p className="description">You can see every click, shortcut, scroll, and typed line. A small status label shows what DOIT is doing.</p>
           </div>
           <ul>
             {['Visible Cursor Halo', 'Action Status Labels', 'Verified Evidence'].map((t) => (

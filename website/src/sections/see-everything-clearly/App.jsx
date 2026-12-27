@@ -10,7 +10,7 @@ export default function App() {
         </div>
         <div className="copy">
           <h1 id="section-title">Zero API Key Setup</h1>
-          <p>Users never need to create an AI account or paste an API key. DOIT connects through Genome Labs’ developer-managed gateway with rate limits and quotas — keeping master secrets safely off users’ machines.</p>
+          <p>You do not need an AI account or an API key. Download DOIT and start using it. The private keys stay on Bugg Off’s server, not on your computer.</p>
         </div>
       </section>
     </main>

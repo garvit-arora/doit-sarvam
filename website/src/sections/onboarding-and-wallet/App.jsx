@@ -24,8 +24,8 @@ export default function App() {
     <main>
       <section id="onboarding">
         <h1>
-          <span>Effortless setup.</span>
-          Masterful execution.
+          <span>Easy to start.</span>
+          Ready when you are.
         </h1>
         <div className="columns">
           {['Consent First', 'Task Routing', 'Live Queue'].map((name, i) => (

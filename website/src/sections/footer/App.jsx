@@ -1,9 +1,10 @@
 import Logo from '../../Logo.jsx';
+import RallyWordmark from './RallyWordmark.jsx';
 
 const groups = [
   ['Product', [['Features','#features'],['GitHub','https://github.com/garvit-arora/doit-sarvam'],['Architecture','https://github.com/garvit-arora/doit-sarvam']]],
   ['Stack', [['Sarvam Saaras v4','https://docs.sarvam.ai'],['Sarvam 105B','https://docs.sarvam.ai'],['Bulbul v3','https://docs.sarvam.ai'],['Azure OpenAI','https://azure.microsoft.com']]],
-  ['Genome Labs', [['Hackathon Wall','https://www.sarvam.ai/year-end-hackathon/wall'],['Repository','https://github.com/garvit-arora/doit-sarvam']]],
+  ['Bugg Off', [['Hackathon Wall','https://www.sarvam.ai/year-end-hackathon/wall'],['Repository','https://github.com/garvit-arora/doit-sarvam']]],
 ];
 function destination(href) { return href; }
 function Link({href,children,...props}) {
@@ -19,5 +20,5 @@ function SocialIcon({kind}) {
 }
 export default function App(){return <main className="demo-root"><div className="section-container"><footer>
   <div className="footer-inner"><Logo className="doit-mark"/><nav aria-label="Footer"><ul>{groups.map(([title,links])=><li key={title}><h5>{title}</h5><ul>{links.map(([label,href])=><li key={label}><Link href={href}><span>{label}</span></Link></li>)}</ul></li>)}</ul></nav></div>
-  <div className="footer-info"><p>© 2026 Genome Labs · DOIT</p><ul className="socials">{[['github','https://github.com/garvit-arora/doit-sarvam','GitHub'],['x','https://github.com/garvit-arora/doit-sarvam','X (Twitter)'],['mail','https://github.com/garvit-arora/doit-sarvam','Contact']].map(([kind,href,label])=><li key={kind}><Link href={href} aria-label={label}><SocialIcon kind={kind}/></Link></li>)}</ul></div>
-</footer></div></main>}
+  <div className="footer-info"><p>© 2026 Bugg Off</p><ul className="socials">{[['github','https://github.com/garvit-arora/doit-sarvam','GitHub'],['x','https://github.com/garvit-arora/doit-sarvam','X (Twitter)'],['mail','https://github.com/garvit-arora/doit-sarvam','Contact']].map(([kind,href,label])=><li key={kind}><Link href={href} aria-label={label}><SocialIcon kind={kind}/></Link></li>)}</ul></div>
+</footer></div><RallyWordmark /></main>}
