@@ -1,7 +1,7 @@
 // DOIT Electron Main Entry — System-tray-first lifecycle.
 // Never launches a giant dashboard window automatically on startup.
 
-import { app, desktopCapturer, globalShortcut, session } from 'electron'
+import { app, globalShortcut, session } from 'electron'
 import { existsSync, readFileSync, watch, type FSWatcher } from 'fs'
 import { dirname, join } from 'path'
 import { DoitWindowManager } from './windows'
@@ -115,30 +115,14 @@ app.whenReady().then(() => {
   }
   loadGatewayConfig()
 
-  // Grant microphone ('media') and screen-recording ('display-capture') permissions cleanly
-  session.defaultSession.setPermissionCheckHandler((_wc, permission) => {
-    const p = String(permission)
-    return p === 'media' || p === 'display-capture' || p === 'mediaKeySystem'
+  session.defaultSession.setPermissionCheckHandler((wc, permission, _origin, details) => {
+    return permission === 'media' && details.mediaType !== 'video' &&
+      Boolean(runtime?.micConsent && wc === windows?.orbWin?.webContents)
   })
-  session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
-    const p = String(permission)
-    if (p === 'media' || p === 'display-capture') {
-      callback(true)
-      return
-    }
-    callback(false)
-  })
-  session.defaultSession.setDisplayMediaRequestHandler((_request, callback) => {
-    desktopCapturer
-      .getSources({ types: ['screen'] })
-      .then((sources) => {
-        if (sources.length > 0) {
-          callback({ video: sources[0], audio: 'loopback' })
-        } else {
-          callback({})
-        }
-      })
-      .catch(() => callback({}))
+  session.defaultSession.setPermissionRequestHandler((wc, permission, callback, details) => {
+    const audioOnly = 'mediaTypes' in details && details.mediaTypes?.includes('audio') &&
+      !details.mediaTypes.includes('video')
+    callback(permission === 'media' && Boolean(audioOnly && runtime?.micConsent && wc === windows?.orbWin?.webContents))
   })
 
   windows = new DoitWindowManager()

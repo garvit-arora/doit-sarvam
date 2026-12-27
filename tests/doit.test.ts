@@ -294,6 +294,27 @@ describe('DOIT Autonomous Personal Execution OS', () => {
     assert.equal(mem.listEntries().length, 0)
   })
 
+  it('matches only explicit saved-routine commands, including older saved phrases', () => {
+    const mem = new WorkflowMemoryStore()
+    const intent = 'Organize assignments by course and tell me which deadlines are approaching'
+    const phrase = intent.toLowerCase().slice(0, 48)
+    const routine = mem.registerSkill({
+      name: 'Organize assignments',
+      description: '',
+      triggerPhrases: [phrase, `run ${phrase}`],
+      parameters: [],
+      steps: [],
+      preconditions: [],
+      postconditions: [],
+      replayIntent: intent
+    })
+    assert.equal(mem.matchReplaySkill(intent.toUpperCase() + '!')?.id, routine.id)
+    assert.equal(mem.matchReplaySkill(`run ${intent}`)?.id, routine.id)
+    assert.equal(mem.matchReplaySkill(`run ${phrase}`)?.id, routine.id)
+    assert.equal(mem.matchReplaySkill(`How do I ${intent}?`), null)
+    assert.equal(mem.matchReplaySkill('Please organize assignments for me'), null)
+  })
+
   it('rejects steady background noise and triggers speech cleanly via AdaptiveVad', () => {
     const vad = new AdaptiveVad({ minSpeechMs: 200, endSilenceMs: 600 })
     // Feed steady low-frequency fan noise (low vocal-band ratio) -> must NEVER trigger speaking

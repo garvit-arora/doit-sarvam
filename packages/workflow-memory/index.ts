@@ -4,6 +4,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import type { MemoryEntry, ReusableSkill } from '../shared/types'
+import { foldSpokenCommand } from '../shared/voiceTurn'
 
 interface PersistedMemoryState {
   enabled: boolean
@@ -217,8 +218,14 @@ export class WorkflowMemoryStore {
   }
 
   matchReplaySkill(intent: string): ReusableSkill | null {
-    const skill = this.matchSkill(intent)
-    return skill?.replayIntent ? skill : null
+    const command = foldSpokenCommand(intent)
+    if (!command) return null
+    return this.skills.find((skill) => {
+      if (!skill.replayIntent) return false
+      const original = foldSpokenCommand(skill.replayIntent)
+      return command === original || command === `run ${original}` ||
+        skill.triggerPhrases.some((phrase) => foldSpokenCommand(phrase) === command)
+    }) ?? null
   }
 
   incrementSkillRun(id: string): void {

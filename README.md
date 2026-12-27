@@ -14,22 +14,22 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/garvit-arora/doit-sarvam/releases/download/v1.4.1/DOIT-Setup-1.4.1.exe">
-    <img src="https://img.shields.io/badge/Download_for_Windows-v1.4.1-111111?style=for-the-badge&logo=windows&logoColor=white" alt="Download DOIT for Windows" />
+  <a href="https://github.com/garvit-arora/doit-sarvam/releases/download/v1.4.2/DOIT-Setup-1.4.2.exe">
+    <img src="https://img.shields.io/badge/Download_for_Windows-v1.4.2-111111?style=for-the-badge&logo=windows&logoColor=white" alt="Download DOIT for Windows" />
   </a>
 </p>
 
 <p align="center">
   <a href="https://doit-sarvam.vercel.app">Website</a>
   ·
-  <a href="https://github.com/garvit-arora/doit-sarvam/releases/tag/v1.4.1">Release notes</a>
+  <a href="https://github.com/garvit-arora/doit-sarvam/releases/tag/v1.4.2">Release notes</a>
   ·
   <a href="https://github.com/garvit-arora/doit-sarvam/issues">Support</a>
 </p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4?style=flat-square&logo=windows&logoColor=white" alt="Windows 10 and 11" />
-  <img src="https://img.shields.io/badge/release-v1.4.1-111111?style=flat-square" alt="Release v1.4.1" />
+  <img src="https://img.shields.io/badge/release-v1.4.2-111111?style=flat-square" alt="Release v1.4.2" />
   <img src="https://img.shields.io/badge/setup-no%20API%20key-2E7D32?style=flat-square" alt="No API key required" />
   <img src="https://img.shields.io/badge/voice-English%20%7C%20Hindi%20%7C%20Hinglish-6A1B9A?style=flat-square" alt="English, Hindi, and Hinglish" />
 </p>
@@ -48,13 +48,13 @@ You never paste an API key. The installer connects to the Genome Labs gateway.
 
 | | |
 | --- | --- |
-| **Installer** | [DOIT-Setup-1.4.1.exe](https://github.com/garvit-arora/doit-sarvam/releases/download/v1.4.1/DOIT-Setup-1.4.1.exe) |
+| **Installer** | [DOIT-Setup-1.4.2.exe](https://github.com/garvit-arora/doit-sarvam/releases/download/v1.4.2/DOIT-Setup-1.4.2.exe) |
 | **Platform** | Windows 10 and Windows 11, 64-bit |
 | **Size** | About 135 MB |
 | **Account** | None. No API key. No credits to buy. |
 
 <p align="center">
-  <a href="https://github.com/garvit-arora/doit-sarvam/releases/download/v1.4.1/DOIT-Setup-1.4.1.exe">
+  <a href="https://github.com/garvit-arora/doit-sarvam/releases/download/v1.4.2/DOIT-Setup-1.4.2.exe">
     <img src="https://img.shields.io/badge/Download_DOIT-Windows_Installer-111111?style=for-the-badge&logo=windows&logoColor=white" alt="Download the DOIT Windows installer" />
   </a>
 </p>
@@ -63,7 +63,7 @@ The current installer is unsigned. Windows SmartScreen may ask once on first run
 
 ## Get started
 
-1. Download and run `DOIT-Setup-1.4.1.exe`.
+1. Download and run `DOIT-Setup-1.4.2.exe`.
 2. Keep the default folder and finish setup. DOIT opens in the tray.
 3. Allow microphone and screen access when asked.
 4. Press `Ctrl+Shift+Space` and speak, or type in the pill.
@@ -139,7 +139,7 @@ Download the latest installer from [Releases](https://github.com/garvit-arora/do
 
 - Product site: [doit-sarvam.vercel.app](https://doit-sarvam.vercel.app)
 - Bug reports and requests: [GitHub Issues](https://github.com/garvit-arora/doit-sarvam/issues)
-- Latest Windows build: [DOIT v1.4.1](https://github.com/garvit-arora/doit-sarvam/releases/tag/v1.4.1)
+- Latest Windows build: [DOIT v1.4.2](https://github.com/garvit-arora/doit-sarvam/releases/tag/v1.4.2)
 
 When you report a problem, include your Windows version, what you asked DOIT to do, and what happened instead.
 

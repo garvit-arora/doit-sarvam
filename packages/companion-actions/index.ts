@@ -21,6 +21,8 @@ export interface CompanionPrefs {
   wakeWordEnabled: boolean
   quietMode: boolean
   replyLanguage: ReplyLanguageLock
+  micConsent: boolean
+  screenConsent: boolean
 }
 
 export interface CompanionProfile {
@@ -71,7 +73,9 @@ export type WindowOp = 'left' | 'right' | 'max' | 'min' | 'restore' | 'close' | 
 const DEFAULT_PREFS: CompanionPrefs = {
   wakeWordEnabled: false,
   quietMode: false,
-  replyLanguage: 'auto'
+  replyLanguage: 'auto',
+  micConsent: false,
+  screenConsent: false
 }
 
 const DEFAULT_PROFILE: CompanionProfile = {

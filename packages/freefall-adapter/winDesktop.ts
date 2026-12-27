@@ -162,7 +162,100 @@ export function resolveAllowedAppName(text: string): string | null {
 
 let mouseButtonHeld = false
 
+const SCREEN_CAPTURE_SCRIPT = `
+$pmPattern = '(?i)(1password|bitwarden|keepass|dashlane|lastpass|nordpass|proton\\s*pass|enpass|roboform|windows\\s+security)'
+function Test-ProtectedWindows {
+  foreach ($pr in (Get-Process -ErrorAction Stop)) {
+    if (($pr.ProcessName -match $pmPattern) -or ($pr.MainWindowTitle -match $pmPattern)) {
+      return $true
+    }
+  }
+  return $false
+}
+
+function Invoke-DoitCapture($req, $out, [bool]$fallback) {
+  if ($fallback) { Add-Type -AssemblyName System.Windows.Forms, System.Drawing }
+  if ($req.hasBounds) {
+    $bounds = New-Object System.Drawing.Rectangle([int]$req.x, [int]$req.y, [int]$req.w, [int]$req.h)
+  } else {
+    $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+  }
+  # Refuse fallback capture if window-level blackout is unavailable and a protected app is present.
+  if ($fallback -and (Test-ProtectedWindows)) {
+    throw 'Close password managers and Windows Security before capturing in fallback mode.'
+  }
+  $bmp = New-Object System.Drawing.Bitmap($bounds.Width, $bounds.Height)
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+  if ($fallback) {
+    if (Test-ProtectedWindows) {
+      $g.Dispose(); $bmp.Dispose()
+      throw 'Close password managers and Windows Security before capturing in fallback mode.'
+    }
+  } else {
+    $pmPids = @{}
+    foreach ($pr in (Get-Process -ErrorAction SilentlyContinue)) {
+      if (($pr.ProcessName -match $pmPattern) -or ($pr.MainWindowTitle -match $pmPattern)) {
+        $pmPids[$pr.Id] = $true
+      }
+    }
+    if ($pmPids.Count -gt 0) {
+      $cb = [EnumWindowsProc]{
+        param($hw, $lp)
+        if (-not [DoitNative]::IsWindowVisible($hw)) { return $true }
+        $wPid = 0
+        [DoitNative]::GetWindowThreadProcessId($hw, [ref]$wPid) | Out-Null
+        if ($pmPids.ContainsKey([int]$wPid)) {
+          $rc = New-Object DOIT_RECT
+          if ([DoitNative]::GetWindowRect($hw, [ref]$rc)) {
+            $rx = $rc.Left - $bounds.X
+            $ry = $rc.Top - $bounds.Y
+            $rw = $rc.Right - $rc.Left
+            $rh = $rc.Bottom - $rc.Top
+            if ($rw -gt 10 -and $rh -gt 10) {
+              $g.FillRectangle([System.Drawing.Brushes]::Black, $rx, $ry, $rw, $rh)
+            }
+          }
+        }
+        return $true
+      }
+      [DoitNative]::EnumWindows($cb, [IntPtr]::Zero) | Out-Null
+    }
+  }
+  $outBmp = $bmp
+  $maxW = [int]($req.maxWidth)
+  if ($maxW -gt 0 -and $bounds.Width -gt $maxW) {
+    $newH = [int][Math]::Round($bounds.Height * ($maxW / [double]$bounds.Width))
+    $resized = New-Object System.Drawing.Bitmap($maxW, $newH)
+    $rg = [System.Drawing.Graphics]::FromImage($resized)
+    $rg.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBilinear
+    $rg.DrawImage($bmp, 0, 0, $maxW, $newH)
+    $rg.Dispose()
+    $outBmp = $resized
+  }
+  $ms = New-Object System.IO.MemoryStream
+  if ($req.format -eq 'jpeg') {
+    $jpegCodec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1
+    $encParams = New-Object System.Drawing.Imaging.EncoderParameters(1)
+    $encParams.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [int64]75)
+    $outBmp.Save($ms, $jpegCodec, $encParams)
+    $out.mimeType = 'image/jpeg'
+  } else {
+    $outBmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+    $out.mimeType = 'image/png'
+  }
+  $out.x = $bounds.X
+  $out.y = $bounds.Y
+  $out.width = $bounds.Width
+  $out.height = $bounds.Height
+  $out.base64Png = [Convert]::ToBase64String($ms.ToArray())
+  if ($outBmp -ne $bmp) { $outBmp.Dispose() }
+  $g.Dispose(); $bmp.Dispose(); $ms.Dispose()
+}
+`
+
 const WORKER_SCRIPT = `
+${SCREEN_CAPTURE_SCRIPT}
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @"
@@ -688,77 +781,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         }
       }
       'capture' {
-        if ($req.hasBounds) {
-          $bounds = New-Object System.Drawing.Rectangle([int]$req.x, [int]$req.y, [int]$req.w, [int]$req.h)
-        } else {
-          $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-        }
-        $bmp = New-Object System.Drawing.Bitmap($bounds.Width, $bounds.Height)
-        $g = [System.Drawing.Graphics]::FromImage($bmp)
-        $g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
-        # Freefall v0.3.1 Privacy Shield: fast pre-check before EnumWindows (~15ms vs ~700ms when no vault is open!)
-        $pmPattern = '(?i)(1password|bitwarden|keepass|dashlane|lastpass|nordpass|proton\s*pass|enpass|roboform|windows\s+security)'
-        $blackoutCount = 0
-        try {
-          $pmPids = @{}
-          foreach ($pr in (Get-Process -ErrorAction SilentlyContinue)) {
-            if (($pr.ProcessName -match $pmPattern) -or ($pr.MainWindowTitle -match $pmPattern)) {
-              $pmPids[$pr.Id] = $true
-            }
-          }
-          if ($pmPids.Count -gt 0) {
-            $cb = [EnumWindowsProc]{
-              param($hw, $lp)
-              if (-not [DoitNative]::IsWindowVisible($hw)) { return $true }
-              $wPid = 0
-              [DoitNative]::GetWindowThreadProcessId($hw, [ref]$wPid) | Out-Null
-              if ($pmPids.ContainsKey([int]$wPid)) {
-                $rc = New-Object DOIT_RECT
-                if ([DoitNative]::GetWindowRect($hw, [ref]$rc)) {
-                  $rx = $rc.Left - $bounds.X
-                  $ry = $rc.Top - $bounds.Y
-                  $rw = $rc.Right - $rc.Left
-                  $rh = $rc.Bottom - $rc.Top
-                  if ($rw -gt 10 -and $rh -gt 10) {
-                    $g.FillRectangle([System.Drawing.Brushes]::Black, $rx, $ry, $rw, $rh)
-                    $script:blackoutCount++
-                  }
-                }
-              }
-              return $true
-            }
-            [DoitNative]::EnumWindows($cb, [IntPtr]::Zero) | Out-Null
-          }
-        } catch {}
-        $outBmp = $bmp
-        $maxW = [int]($req.maxWidth)
-        if ($maxW -gt 0 -and $bounds.Width -gt $maxW) {
-          $newH = [int][Math]::Round($bounds.Height * ($maxW / [double]$bounds.Width))
-          $resized = New-Object System.Drawing.Bitmap($maxW, $newH)
-          $rg = [System.Drawing.Graphics]::FromImage($resized)
-          $rg.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBilinear
-          $rg.DrawImage($bmp, 0, 0, $maxW, $newH)
-          $rg.Dispose()
-          $outBmp = $resized
-        }
-        $ms = New-Object System.IO.MemoryStream
-        if ($req.format -eq 'jpeg') {
-          $jpegCodec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1
-          $encParams = New-Object System.Drawing.Imaging.EncoderParameters(1)
-          $encParams.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [int64]75)
-          $outBmp.Save($ms, $jpegCodec, $encParams)
-          $out.mimeType = 'image/jpeg'
-        } else {
-          $outBmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
-          $out.mimeType = 'image/png'
-        }
-        $out.x = $bounds.X
-        $out.y = $bounds.Y
-        $out.width = $bounds.Width
-        $out.height = $bounds.Height
-        $out.base64Png = [Convert]::ToBase64String($ms.ToArray())
-        if ($outBmp -ne $bmp) { $outBmp.Dispose() }
-        $g.Dispose(); $bmp.Dispose(); $ms.Dispose()
+        Invoke-DoitCapture $req $out $false
       }
       'win_window' {
         $h = [DoitNative]::GetForegroundWindow()
@@ -826,6 +849,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
 `
 
 const MINIMAL_WORKER_SCRIPT = `
+${SCREEN_CAPTURE_SCRIPT}
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 [Console]::InputEncoding = [System.Text.Encoding]::UTF8
@@ -851,6 +875,8 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
     } elseif ($cmd -eq 'open_path') {
       Start-Process ([string]$req.path)
       $out.summary = "Opened $($req.label)."
+    } elseif ($cmd -eq 'capture') {
+      Invoke-DoitCapture $req $out $true
     } else {
       $out.ok = $false
       $out.error = "Worker is in fallback mode and cannot run $cmd"
@@ -892,9 +918,10 @@ class WinAutomationWorker {
       return this.readyPromise
     }
 
-    this.readyPromise = this.startWorker(WORKER_SCRIPT, 'doit-win-worker.ps1').catch(() =>
-      this.startWorker(MINIMAL_WORKER_SCRIPT, 'doit-win-worker-fallback.ps1')
-    )
+    this.readyPromise = this.startWorker(WORKER_SCRIPT, 'doit-win-worker.ps1').catch((error: Error) => {
+      console.warn('[DOIT Windows] Full helper did not start. Using fallback:', error.message)
+      return this.startWorker(MINIMAL_WORKER_SCRIPT, 'doit-win-worker-fallback.ps1')
+    })
     return this.readyPromise
   }
 

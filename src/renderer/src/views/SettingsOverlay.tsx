@@ -10,7 +10,6 @@ interface SettingsOverlayProps {
 
 const COLORS = ['#f2f2f2', '#fb7185', '#34d399', '#fbbf24', '#a78bfa']
 const MIC_DEVICE_KEY = 'doit_mic_device_v1'
-const SPEAK_REPLIES_KEY = 'doit_speak_replies_v1'
 const MODES: Array<[ExecutionMode, string]> = [
   ['drive', 'Do the work'],
   ['guide', 'Show me'],
@@ -24,7 +23,6 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ snapshot }) =>
   const [noteText, setNoteText] = useState('')
   const [micDevices, setMicDevices] = useState<Array<{ id: string; label: string }>>([])
   const [micDeviceId, setMicDeviceId] = useState(() => localStorage.getItem(MIC_DEVICE_KEY) || '')
-  const [speakReplies, setSpeakReplies] = useState(() => localStorage.getItem(SPEAK_REPLIES_KEY) !== '0')
   const appNotes = snapshot?.appNotes || {}
 
   useEffect(() => {
@@ -92,22 +90,14 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ snapshot }) =>
               <ToggleRow
                 label="Speak answers"
                 hint="Read replies out loud."
-                checked={speakReplies && !snapshot?.quietMode}
-                onChange={(val) => {
-                  setSpeakReplies(val)
-                  localStorage.setItem(SPEAK_REPLIES_KEY, val ? '1' : '0')
-                  void window.DOIT?.setSpeakReplies?.(val)
-                }}
+                checked={!snapshot?.quietMode}
+                onChange={(val) => window.DOIT?.setSpeakReplies?.(val)}
               />
               <ToggleRow
                 label="Quiet mode"
                 hint="Listen and work, but do not speak replies."
                 checked={snapshot?.quietMode ?? false}
-                onChange={(val) => {
-                  setSpeakReplies(!val)
-                  localStorage.setItem(SPEAK_REPLIES_KEY, val ? '0' : '1')
-                  void window.DOIT?.setCompanionPrefs?.({ quietMode: val })
-                }}
+                onChange={(val) => window.DOIT?.setCompanionPrefs?.({ quietMode: val })}
               />
               <ToggleRow
                 label="Listen for Hey DOIT"

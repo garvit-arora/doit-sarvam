@@ -148,7 +148,6 @@ export class DoitRuntime {
   public checklist: string[] = []
   private lastUndo: UndoRecord | null = null
   private lastSavableIntent = ''
-  private replayingRoutine = false
 
   setSpeakingCallback(cb: (speaking: boolean) => void): void {
     this.onSpeakingChange = cb
@@ -173,6 +172,11 @@ export class DoitRuntime {
     this.companionPrefs = this.prefsStore.load()
     this.profile = this.profileStore.load()
     this.speakRepliesEnabled = !this.companionPrefs.quietMode
+    this.micConsent = this.companionPrefs.micConsent === true
+    this.screenConsent = this.companionPrefs.screenConsent === true
+    if (process.platform === 'win32' && app.isPackaged) {
+      this.launchAtStartup = app.getLoginItemSettings().openAtLogin
+    }
     const displays = this.getDisplays()
     this.selectedDisplayId = displays.find((d) => d.primary)?.id || displays[0]?.id || ''
 
@@ -360,6 +364,10 @@ export class DoitRuntime {
   }
 
   toggleListening(): void {
+    if (!this.micConsent) {
+      this.publishReply('answer', 'DOIT', 'Allow microphone access in Settings to start listening.')
+      return
+    }
     if (this.micActive) {
       this.micActive = false
       if (!this.companionPrefs.wakeWordEnabled) void this.stopRealtimeListen()
@@ -390,7 +398,7 @@ export class DoitRuntime {
     this.setCompanion('idle', 'Stopped')
   }
 
-  async submitIntent(text: string, source: 'voice' | 'hotkey' = 'voice'): Promise<void> {
+  async submitIntent(text: string, source: 'voice' | 'hotkey' = 'voice', replay = false): Promise<void> {
     const clean = text.trim()
     if (!clean) return
     if (this.onboardingDemo) return
@@ -398,13 +406,13 @@ export class DoitRuntime {
     const folded = foldSpokenCommand(clean)
     const now = Date.now()
     if (
-      !this.activeApproval &&
+      !replay && !this.activeApproval &&
       !isShortVoiceReply(clean) &&
       isDuplicateSpokenCommand(this.lastAcceptedIntent, folded, now - this.lastAcceptedAt)
     ) {
       return
     }
-    if (!isShortVoiceReply(clean)) {
+    if (!replay && !isShortVoiceReply(clean)) {
       this.lastAcceptedIntent = folded
       this.lastAcceptedAt = now
     }
@@ -420,6 +428,12 @@ export class DoitRuntime {
       if (dictationCmd?.kind === 'dictation' && !dictationCmd.enabled) {
         this.dictationActive = false
         await this.replyToUser(clean, source, 'Dictation stopped.', 'Dictation stopped.')
+        return
+      }
+      if (this.mode !== 'drive') {
+        this.dictationActive = false
+        const message = 'Dictation stopped. Switch to Do the work to type into another app.'
+        await this.replyToUser(clean, source, message, message)
         return
       }
       if (!/^(stop dictation|end dictation|dictation band)[!?. ]*$/i.test(clean)) {
@@ -445,16 +459,11 @@ export class DoitRuntime {
       return
     }
 
-    if (!this.replayingRoutine) {
+    if (!replay && !this.activeApproval) {
       const skill = this.memory.matchReplaySkill(clean)
       if (skill?.replayIntent) {
         this.memory.incrementSkillRun(skill.id)
-        this.replayingRoutine = true
-        try {
-          await this.submitIntent(skill.replayIntent, source)
-        } finally {
-          this.replayingRoutine = false
-        }
+        await this.submitIntent(skill.replayIntent, source, true)
         return
       }
     }
@@ -466,7 +475,6 @@ export class DoitRuntime {
     // 2. If DOIT is waiting on a question, treat the next utterance as the answer
     // unless the user clearly started a new request such as Hi or What is 2+2?
     if (this.activeApproval) {
-      console.log(`[DOIT] awaiting reply: "${clean}" answerAsk=${shouldAnswerPendingAsk(clean)}`)
       if (shouldAnswerPendingAsk(clean)) {
         this.answerActiveAsk(clean)
         return
@@ -910,7 +918,7 @@ export class DoitRuntime {
   }
 
   async processAudioBlob(base64Audio: string, mimeType: string): Promise<{ transcript: string; live: boolean }> {
-    if (!this.micConsent && this.sarvam.getConnectionState() !== 'connected') {
+    if (!this.micConsent) {
       this.lastError = 'Microphone consent denied. Enable Mic Access in Settings.'
       this.setCompanion('error', 'Mic consent required')
       return { transcript: '', live: false }
@@ -927,7 +935,7 @@ export class DoitRuntime {
         mode: 'codemix',
         keyterms: DOIT_STT_KEYTERMS
       })
-      console.log(`[DOIT STT] saaras:v4 (${res.languageCode}): "${res.transcript}"`)
+      if (!this.micConsent) return { transcript: '', live: false }
       if (this.realtimeStt?.isOpen()) {
         this.setCompanion(this.micActive ? 'listening' : 'idle', this.micActive ? 'Listening…' : 'Ready')
         return { transcript: '', live: true }
@@ -963,7 +971,7 @@ export class DoitRuntime {
 
   async startRealtimeListen(): Promise<{ ok: boolean; live: boolean }> {
     return this.withListenLock(async () => {
-      if (!this.micConsent && this.sarvam.getConnectionState() !== 'connected') {
+      if (!this.micConsent) {
         return { ok: false, live: false }
       }
       try {
@@ -983,14 +991,13 @@ export class DoitRuntime {
                 this.clearPendingVoice()
                 this.emitSttEvent({ type: 'partial', text: applySpokenCorrection(text) || text })
               },
-              onFinal: (text, language) => {
+              onFinal: (text) => {
                 if (epoch !== this.listenEpoch) return
                 const spoken = applySpokenCorrection(text)
                 const now = Date.now()
                 if (isDuplicateSpokenCommand(this.lastFinalTranscript, spoken, now - this.lastFinalAt)) return
                 this.lastFinalTranscript = spoken
                 this.lastFinalAt = now
-                console.log(`[DOIT STT] realtime (${language || 'auto'}): "${spoken}"`)
                 if (spoken) this.emitSttEvent({ type: 'final', text: spoken })
                 if (spoken) this.holdVoicePrompt(spoken)
               },
@@ -1057,7 +1064,7 @@ export class DoitRuntime {
 
   private async readClipboardText(): Promise<string> {
     let text = clipboard.readText().trim()
-    if (text) return text
+    if (text || this.mode !== 'drive') return text
     await pressHotkey('^c')
     await new Promise((resolve) => setTimeout(resolve, 180))
     text = clipboard.readText().trim()
@@ -1086,6 +1093,19 @@ export class DoitRuntime {
     intent: string,
     source: 'voice' | 'hotkey'
   ): Promise<void> {
+    const requiresDrive =
+      action.kind === 'undo' ||
+      action.kind === 'window' ||
+      action.kind === 'screenshot' ||
+      action.kind === 'profile_fill' ||
+      (action.kind === 'clipboard' && action.op === 'reply') ||
+      (action.kind === 'dictation' && action.enabled) ||
+      (action.kind === 'files' && action.op.type !== 'list' && action.op.type !== 'find')
+    if (requiresDrive && this.mode !== 'drive') {
+      const message = 'Switch to Do the work to run that action.'
+      await this.replyToUser(intent, source, message, message)
+      return
+    }
     this.setCompanion('processing', 'Working…')
     try {
       if (action.kind === 'save_routine') {
@@ -1166,18 +1186,18 @@ export class DoitRuntime {
           }
         }
         if (last?.kind === 'screenshot' && last.to) {
-          try {
-            deleteUserFile(last.to)
-          } catch {
-            // fall through to normal undo
-          }
+          deleteUserFile(last.to)
           this.lastUndo = null
           await this.replyToUser(intent, source, 'Removed the screenshot I just saved.', 'Removed the screenshot.')
           return
         }
-        await pressHotkey(last?.hotkey || '^z')
+        const result = await pressHotkey(last?.hotkey || '^z')
+        if (!result.ok) {
+          await this.replyToUser(intent, source, result.summary, result.summary)
+          return
+        }
         this.lastUndo = null
-        await this.replyToUser(intent, source, 'Undid the last action.', 'Undid the last action.')
+        await this.replyToUser(intent, source, 'Sent Undo to the current window.', 'Sent Undo to the current window.')
         return
       }
       if (action.kind === 'history') {
@@ -1440,7 +1460,7 @@ export class DoitRuntime {
       return true
     })
     ipcMain.on('doit:sttChunk', (_, audio: string) => {
-      this.realtimeStt?.sendPcmBase64(String(audio || ''))
+      if (this.micConsent) this.realtimeStt?.sendPcmBase64(String(audio || ''))
     })
     ipcMain.handle('doit:setSpeakReplies', (_, enabled: boolean) => {
       this.speakRepliesEnabled = Boolean(enabled)
@@ -1453,7 +1473,8 @@ export class DoitRuntime {
     ipcMain.handle('doit:setCompanionPrefs', (_, patch: Partial<CompanionPrefs>) => {
       this.companionPrefs = {
         ...this.companionPrefs,
-        ...patch,
+        quietMode: typeof patch.quietMode === 'boolean' ? patch.quietMode : this.companionPrefs.quietMode,
+        wakeWordEnabled: typeof patch.wakeWordEnabled === 'boolean' ? patch.wakeWordEnabled : this.companionPrefs.wakeWordEnabled,
         replyLanguage: (['auto', 'en-IN', 'hi-IN'] as ReplyLanguageLock[]).includes(
           (patch.replyLanguage || this.companionPrefs.replyLanguage) as ReplyLanguageLock
         )
@@ -1541,9 +1562,21 @@ export class DoitRuntime {
       return this.getSnapshot()
     })
     ipcMain.handle('doit:setConsent', (_, kind: 'mic' | 'screen', granted: boolean) => {
-      if (kind === 'mic') this.micConsent = Boolean(granted)
-      if (kind === 'screen') this.screenConsent = Boolean(granted)
-      this.emitSnapshot()
+      if (kind === 'mic') {
+        this.micConsent = this.companionPrefs.micConsent = granted === true
+        if (!this.micConsent) {
+          this.micActive = false
+          this.dictationActive = false
+          this.clearPendingVoice()
+          void this.stopRealtimeListen()
+          if (this.companionState === 'listening') this.setCompanion('idle', 'Ready')
+        }
+      }
+      if (kind === 'screen') {
+        this.screenConsent = this.companionPrefs.screenConsent = granted === true
+        if (!this.screenConsent && this.taskEngine.isVisualLoopActive()) this.taskEngine.stopTask()
+      }
+      this.persistPrefs()
       return this.getSnapshot()
     })
     ipcMain.handle('doit:selectDisplay', (_, id: string) => {

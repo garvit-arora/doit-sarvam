@@ -263,7 +263,6 @@ function readStackPos(): StackPos {
   return snapStackPos(Math.round(window.innerHeight * 0.32), EDGE_GAP)
 }
 export const MIC_DEVICE_KEY = 'doit_mic_device_v1'
-export const SPEAK_REPLIES_KEY = 'doit_speak_replies_v1'
 
 const WAVE_BARS = 16
 const IDLE_BANDS = Array.from({ length: WAVE_BARS }, () => 0.06)
@@ -319,13 +318,9 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
   const [showVoiceTip, setShowVoiceTip] = useState(() => !localStorage.getItem(VOICE_TIP_KEY))
   const [showOnboarding, setShowOnboarding] = useState(() => !localStorage.getItem(ONBOARD_KEY))
   const [onboardStep, setOnboardStep] = useState(0)
-  const [speakReplies, setSpeakReplies] = useState(() => localStorage.getItem(SPEAK_REPLIES_KEY) !== '0')
+  const speakReplies = !snapshot?.quietMode
   // Continuous speech is always enabled — no manual toggle needed!
   const continuous = true
-  const [permStatus, setPermStatus] = useState<{ mic: boolean; screen: boolean }>({
-    mic: false,
-    screen: false
-  })
   const [resultText, setResultText] = useState<string | null>(null)
   const [resultTitle, setResultTitle] = useState('DOIT')
   const [replyPinned, setReplyPinned] = useState(true)
@@ -378,10 +373,8 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
 
   // Stream Bulbul PCM as it arrives, and keep the REST WAV path as a fallback.
   useEffect(() => {
-    void window.DOIT?.setSpeakReplies?.(localStorage.getItem(SPEAK_REPLIES_KEY) !== '0')
     const player = ttsPlayerRef.current
     const unsubStart = window.DOIT?.onSpeakPcmStart?.(({ id, sampleRate }) => {
-      if (localStorage.getItem(SPEAK_REPLIES_KEY) === '0') return
       ttsPlayIdRef.current = id
       ttsAudioRef.current?.pause()
       ttsAudioRef.current = null
@@ -404,7 +397,6 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
     })
     const unsubWav = window.DOIT?.onSpeakAudio?.(({ audioBase64, mimeType }) => {
       try {
-        if (localStorage.getItem(SPEAK_REPLIES_KEY) === '0') return
         stopLocalSpeech()
         const audio = new Audio(`data:${mimeType || 'audio/wav'};base64,${audioBase64}`)
         ttsAudioRef.current = audio
@@ -493,32 +485,6 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
   }
-
-  // Automatically request mic + screen permissions on startup so Windows/DOIT are ready immediately
-  useEffect(() => {
-    let active = true
-    const autoRequestPermissions = async () => {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-        stream.getTracks().forEach((t) => t.stop())
-        if (!active) return
-        setPermStatus((p) => ({ ...p, mic: true }))
-        await window.DOIT?.setConsent('mic', true)
-      } catch {
-        if (active) await window.DOIT?.setConsent('mic', false)
-      }
-
-      // Enable screen capture consent in runtime once onboarding prompt is shown/accepted
-      if (localStorage.getItem(ONBOARD_KEY)) {
-        setPermStatus((p) => ({ ...p, screen: true }))
-        await window.DOIT?.setConsent('screen', true)
-      }
-    }
-    autoRequestPermissions()
-    return () => {
-      active = false
-    }
-  }, [])
 
   // Smart click-through: transparent space under/around the pill passes ALL clicks to apps behind it!
   useEffect(() => {
@@ -696,8 +662,9 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
   // - Only encodes & sends genuine voice utterances (drops room noise/clicks locally in 0ms)
   // - Guards against self-interruption while Bulbul v3 is speaking, while allowing loud user barge-in!
   useEffect(() => {
-    const captureActive = voiceSessionActive || Boolean(snapshot?.wakeWordEnabled)
+    const captureActive = snapshot?.micConsent && (voiceSessionActive || snapshot.wakeWordEnabled)
     if (!captureActive) {
+      if (!snapshot?.micConsent) setVoiceSessionActive(false)
       setIsSpeaking(false)
       setAmp(0)
       setWaveBands(IDLE_BANDS)
@@ -874,7 +841,6 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
           stream.getTracks().forEach((t) => t.stop())
           return
         }
-        setPermStatus((p) => ({ ...p, mic: true }))
         streamRef.current = stream
 
         const ctx = new AudioContext()
@@ -1043,7 +1009,7 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
       audioCtxRef.current = null
       window.DOIT?.setSpeakingState?.(false)
     }
-  }, [voiceSessionActive, micDeviceId, snapshot?.wakeWordEnabled])
+  }, [voiceSessionActive, micDeviceId, snapshot?.micConsent, snapshot?.wakeWordEnabled])
 
   const dismissVoiceTip = () => {
     setShowVoiceTip(false)
@@ -1438,8 +1404,8 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
           <div className="pointer-events-auto flex items-center justify-center">
             <OnboardingCard
               step={onboardStep}
-              micAllowed={permStatus.mic}
-              screenAllowed={permStatus.screen}
+              micAllowed={snapshot?.micConsent ?? false}
+              screenAllowed={snapshot?.screenConsent ?? false}
               launchAtStartup={snapshot?.launchAtStartup ?? false}
               speakReplies={speakReplies}
               heard={onboardHeard || liveTranscript}
@@ -1450,8 +1416,6 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
               onToggleStartup={() => window.DOIT?.setStartup(!(snapshot?.launchAtStartup ?? false))}
               onToggleSpeak={() => {
                 const next = !speakReplies
-                setSpeakReplies(next)
-                localStorage.setItem(SPEAK_REPLIES_KEY, next ? '1' : '0')
                 void window.DOIT?.setSpeakReplies?.(next)
                 if (!next) stopLocalSpeech()
               }}
@@ -1469,16 +1433,14 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
                 else if (onboardStep === 1) {
                   void (async () => {
                     try {
+                      await window.DOIT?.setConsent('mic', true)
                       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
                       stream.getTracks().forEach((t) => t.stop())
-                      setPermStatus((p) => ({ ...p, mic: true }))
-                      await window.DOIT?.setConsent('mic', true)
                     } catch {
                       await window.DOIT?.setConsent('mic', false)
                     }
                     try {
                       await window.DOIT?.setConsent('screen', true)
-                      setPermStatus((p) => ({ ...p, screen: true }))
                     } catch {
                       await window.DOIT?.setConsent('screen', false)
                     }
