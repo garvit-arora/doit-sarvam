@@ -28,6 +28,7 @@ import {
   extractRequestedAppName,
   normalizeHotkey,
   resolveAllowedAppName,
+  resolveBrowserExecutable,
   resolveWindowsPathRequest,
   shutdownWinWorker,
   splitTextAndControlKeys
@@ -1024,5 +1025,12 @@ describe('DOIT Autonomous Personal Execution OS', () => {
     assert.equal(restoredMove, original)
     assert.equal(existsSync(original), true)
     assert.equal(existsSync(moved), false)
+  })
+
+  it('finds a real Chrome or Edge executable on this Windows PC', () => {
+    const browser = resolveBrowserExecutable('chrome')
+    assert.ok(browser)
+    assert.equal(existsSync(browser.path), true)
+    assert.ok(browser.proc === 'chrome' || browser.proc === 'msedge')
   })
 })

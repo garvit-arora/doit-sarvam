@@ -3,7 +3,7 @@
 // instead of cold-spawning powershell.exe + Add-Type on every action (~15x-40x faster).
 
 import { spawn, type ChildProcessWithoutNullStreams } from 'child_process'
-import { writeFileSync } from 'fs'
+import { existsSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import type { CursorSpeed } from '../shared/types'
@@ -214,7 +214,8 @@ public class DoitNative {
   }
 }
 "@
-$ws = New-Object -ComObject WScript.Shell
+$ws = $null
+try { $ws = New-Object -ComObject WScript.Shell } catch { $ws = $null }
 # Enable Per-Monitor DPI Awareness v2 (-4) so CopyFromScreen and SetCursorPos share exact 1:1 physical pixels
 try {
   if (-not [DoitNative]::SetProcessDpiAwarenessContext([IntPtr](-4))) {
@@ -225,6 +226,55 @@ try {
 }
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 [Console]::InputEncoding = [System.Text.Encoding]::UTF8
+
+function Resolve-DoitExe([string]$exeName, [string[]]$extraCandidates) {
+  $keys = @(
+    "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\$exeName",
+    "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\$exeName",
+    "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths\$exeName"
+  )
+  foreach ($key in $keys) {
+    try {
+      $item = Get-ItemProperty -Path $key -ErrorAction Stop
+      $val = [string]$item.'(default)'
+      if (-not $val) { $val = [string]$item.PSObject.Properties['(default)'].Value }
+      if ($val) {
+        $val = $val.Trim().Trim('"')
+        if (Test-Path -LiteralPath $val) { return $val }
+      }
+    } catch {}
+  }
+  foreach ($c in $extraCandidates) {
+    if ($c -and (Test-Path -LiteralPath $c)) { return $c }
+  }
+  try {
+    $cmd = Get-Command $exeName -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($cmd -and $cmd.Source -and (Test-Path -LiteralPath $cmd.Source)) { return [string]$cmd.Source }
+  } catch {}
+  return $null
+}
+
+function Resolve-DoitBrowser([string]$prefer) {
+  $pf = [Environment]::GetFolderPath('ProgramFiles')
+  $pf86 = [Environment]::GetFolderPath('ProgramFilesX86')
+  $localApp = [Environment]::GetFolderPath('LocalApplicationData')
+  $chrome = Resolve-DoitExe 'chrome.exe' @(
+    (Join-Path $pf 'Google\Chrome\Application\chrome.exe'),
+    (Join-Path $pf86 'Google\Chrome\Application\chrome.exe'),
+    (Join-Path $localApp 'Google\Chrome\Application\chrome.exe')
+  )
+  $edge = Resolve-DoitExe 'msedge.exe' @(
+    (Join-Path $pf86 'Microsoft\Edge\Application\msedge.exe'),
+    (Join-Path $pf 'Microsoft\Edge\Application\msedge.exe'),
+    (Join-Path $localApp 'Microsoft\Edge\Application\msedge.exe')
+  )
+  if ($prefer -eq 'msedge' -and $edge) { return @{ path = $edge; proc = 'msedge' } }
+  if ($prefer -ne 'msedge' -and $chrome) { return @{ path = $chrome; proc = 'chrome' } }
+  if ($edge) { return @{ path = $edge; proc = 'msedge' } }
+  if ($chrome) { return @{ path = $chrome; proc = 'chrome' } }
+  return $null
+}
+
 [Console]::Out.WriteLine('{"ready":true}')
 [Console]::Out.Flush()
 
@@ -251,7 +301,8 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         $out.title = $sb.ToString()
       }
       'focus' {
-        $out.focused = [bool]$ws.AppActivate([string]$req.target)
+        $out.focused = $false
+        if ($ws) { $out.focused = [bool]$ws.AppActivate([string]$req.target) }
       }
       'start_menu' {
         [System.Windows.Forms.SendKeys]::SendWait('^{ESC}')
@@ -296,7 +347,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
           else { [DoitNative]::ShowWindow($hwnd, 5) | Out-Null }
           [DoitNative]::BringWindowToTop($hwnd) | Out-Null
           [DoitNative]::SetForegroundWindow($hwnd) | Out-Null
-          $ws.AppActivate($pName) | Out-Null
+          if ($ws) { $ws.AppActivate($pName) | Out-Null }
           return $true
         }
 
@@ -311,37 +362,38 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
           $pf = [Environment]::GetFolderPath('ProgramFiles')
           $pf86 = [Environment]::GetFolderPath('ProgramFilesX86')
           $localApp = [Environment]::GetFolderPath('LocalApplicationData')
-          if ($target -eq 'chrome') {
-            $candidates = @(
-              (Join-Path $pf 'Google\\Chrome\\Application\\chrome.exe'),
-              (Join-Path $pf86 'Google\\Chrome\\Application\\chrome.exe'),
-              (Join-Path $localApp 'Google\\Chrome\\Application\\chrome.exe')
-            )
-            foreach ($c in $candidates) { if ($c -and (Test-Path $c)) { $resolved = $c; break } }
-          } elseif ($target -eq 'msedge') {
-            $candidates = @(
-              (Join-Path $pf86 'Microsoft\\Edge\\Application\\msedge.exe'),
-              (Join-Path $pf 'Microsoft\\Edge\\Application\\msedge.exe')
-            )
-            foreach ($c in $candidates) { if ($c -and (Test-Path $c)) { $resolved = $c; break } }
+          if ($target -eq 'chrome' -or $target -eq 'msedge') {
+            $browser = Resolve-DoitBrowser $target
+            if ($browser) {
+              $resolved = [string]$browser.path
+              $procGuess = [string]$browser.proc
+            }
           } elseif ($target -eq 'brave') {
-            $candidates = @(
-              (Join-Path $pf 'BraveSoftware\\Brave-Browser\\Application\\brave.exe'),
-              (Join-Path $localApp 'BraveSoftware\\Brave-Browser\\Application\\brave.exe')
+            $found = Resolve-DoitExe 'brave.exe' @(
+              (Join-Path $pf 'BraveSoftware\Brave-Browser\Application\brave.exe'),
+              (Join-Path $localApp 'BraveSoftware\Brave-Browser\Application\brave.exe')
             )
-            foreach ($c in $candidates) { if ($c -and (Test-Path $c)) { $resolved = $c; break } }
+            if ($found) { $resolved = $found }
           } elseif ($target -eq 'firefox') {
-            $candidates = @(
-              (Join-Path $pf 'Mozilla Firefox\\firefox.exe'),
-              (Join-Path $pf86 'Mozilla Firefox\\firefox.exe')
+            $found = Resolve-DoitExe 'firefox.exe' @(
+              (Join-Path $pf 'Mozilla Firefox\firefox.exe'),
+              (Join-Path $pf86 'Mozilla Firefox\firefox.exe')
             )
-            foreach ($c in $candidates) { if ($c -and (Test-Path $c)) { $resolved = $c; break } }
+            if ($found) { $resolved = $found }
           }
-          Start-Process $resolved
-          # Wait up to ~2.4s for Chrome/Edge restore dialogs and first paint, then force foreground
-          for ($w = 0; $w -lt 16; $w++) {
+          $launched = $false
+          try {
+            Start-Process -FilePath $resolved
+            $launched = $true
+          } catch {}
+          # Wait for first paint. Slow PCs and first-run browser dialogs need more than 2 seconds.
+          for ($w = 0; $w -lt 30; $w++) {
             Start-Sleep -Milliseconds 150
             if (& $focusByProc $procGuess) { $alreadyFocused = $true; break }
+          }
+          if (-not $alreadyFocused -and $launched) {
+            $alive = @(Get-Process -Name $procGuess -ErrorAction SilentlyContinue)
+            if ($alive.Count -gt 0) { $alreadyFocused = $true }
           }
         }
         if ($alreadyFocused) {
@@ -506,8 +558,28 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         }
       }
       'open_url' {
-        Start-Process ([string]$req.url)
-        $out.summary = "Opened $($req.url)"
+        $url = [string]$req.url
+        $opened = $false
+        $browser = Resolve-DoitBrowser 'chrome'
+        if ($browser) {
+          try {
+            Start-Process -FilePath ([string]$browser.path) -ArgumentList $url
+            $opened = $true
+          } catch {}
+        }
+        if (-not $opened) {
+          try {
+            Start-Process $url
+            $opened = $true
+          } catch {}
+        }
+        if ($opened) {
+          $out.summary = "Opened $url"
+        } else {
+          $out.ok = $false
+          $out.summary = 'Could not open the link.'
+          $out.error = 'No browser could open that link.'
+        }
       }
       'type' {
         [System.Windows.Forms.SendKeys]::SendWait([string]$req.keys)
@@ -753,6 +825,55 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
 }
 `
 
+const MINIMAL_WORKER_SCRIPT = `
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+[Console]::InputEncoding = [System.Text.Encoding]::UTF8
+[Console]::Out.WriteLine('{"ready":true}')
+[Console]::Out.Flush()
+while ($null -ne ($line = [Console]::In.ReadLine())) {
+  if ([string]::IsNullOrWhiteSpace($line)) { continue }
+  $reqId = ''
+  try {
+    $req = $line | ConvertFrom-Json
+    $reqId = [string]$req.id
+    $cmd = [string]$req.cmd
+    $out = @{ id = $reqId; ok = $true }
+    if ($cmd -eq 'open_app' -or $cmd -eq 'open_any_app') {
+      $target = [string]$req.target
+      if (-not $target) { $target = [string]$req.query }
+      if (-not $target) { $target = [string]$req.label }
+      Start-Process $target
+      $out.summary = "Opened $($req.label)."
+    } elseif ($cmd -eq 'open_url') {
+      Start-Process ([string]$req.url)
+      $out.summary = "Opened $($req.url)"
+    } elseif ($cmd -eq 'open_path') {
+      Start-Process ([string]$req.path)
+      $out.summary = "Opened $($req.label)."
+    } else {
+      $out.ok = $false
+      $out.error = "Worker is in fallback mode and cannot run $cmd"
+    }
+    [Console]::Out.WriteLine(($out | ConvertTo-Json -Compress))
+    [Console]::Out.Flush()
+  } catch {
+    $errOut = @{ id = $reqId; ok = $false; error = $_.Exception.Message } | ConvertTo-Json -Compress
+    [Console]::Out.WriteLine($errOut)
+    [Console]::Out.Flush()
+  }
+}
+`
+
+function resolvePowerShellExe(): string {
+  const root = process.env.SystemRoot || 'C:\\Windows'
+  const candidates = [
+    join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+    join(root, 'SysWOW64', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  ]
+  return candidates.find((candidate) => existsSync(candidate)) || 'powershell.exe'
+}
+
 interface PendingCall {
   resolve: (data: Record<string, unknown>) => void
   reject: (err: Error) => void
@@ -771,19 +892,38 @@ class WinAutomationWorker {
       return this.readyPromise
     }
 
-    this.readyPromise = new Promise<void>((resolveReady, rejectReady) => {
+    this.readyPromise = this.startWorker(WORKER_SCRIPT, 'doit-win-worker.ps1').catch(() =>
+      this.startWorker(MINIMAL_WORKER_SCRIPT, 'doit-win-worker-fallback.ps1')
+    )
+    return this.readyPromise
+  }
+
+  private startWorker(script: string, fileName: string): Promise<void> {
+    return new Promise<void>((resolveReady, rejectReady) => {
       // Write worker script to a temp .ps1 file instead of -EncodedCommand so Windows NEVER hits ENAMETOOLONG!
-      const scriptPath = join(tmpdir(), 'doit-win-worker.ps1')
-      writeFileSync(scriptPath, WORKER_SCRIPT, 'utf8')
+      const scriptPath = join(tmpdir(), fileName)
+      writeFileSync(scriptPath, `\uFEFF${script}`, 'utf8')
       const proc = spawn(
-        'powershell.exe',
+        resolvePowerShellExe(),
         ['-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-File', scriptPath],
         { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }
       )
       this.proc = proc
+      this.buffer = ''
       let ready = false
+      let stderr = ''
+      const readyTimer = setTimeout(() => {
+        if (ready) return
+        try {
+          proc.kill()
+        } catch {
+          // ignore
+        }
+        rejectReady(new Error(`WinAutomationWorker failed to start${stderr ? `: ${stderr.trim().slice(0, 240)}` : ': timed out'}`))
+      }, 15000)
 
       const onData = (chunk: Buffer) => {
+        if (this.proc !== proc) return
         this.buffer += chunk.toString('utf8')
         let nl = this.buffer.indexOf('\n')
         while (nl >= 0) {
@@ -795,6 +935,7 @@ class WinAutomationWorker {
             const msg = JSON.parse(raw) as Record<string, unknown>
             if (msg.ready && !ready) {
               ready = true
+              clearTimeout(readyTimer)
               resolveReady()
               continue
             }
@@ -812,22 +953,29 @@ class WinAutomationWorker {
       }
 
       proc.stdout.on('data', onData)
+      proc.stderr.on('data', (chunk: Buffer) => {
+        stderr += chunk.toString('utf8')
+        if (stderr.length > 4000) stderr = stderr.slice(-4000)
+      })
       proc.on('exit', () => {
+        clearTimeout(readyTimer)
+        if (this.proc !== proc) return
         this.proc = null
-        this.readyPromise = null
+        if (ready) this.readyPromise = null
         for (const p of this.pending.values()) {
           clearTimeout(p.timer)
           p.reject(new Error('WinAutomationWorker exited'))
         }
         this.pending.clear()
-        if (!ready) rejectReady(new Error('WinAutomationWorker failed to start'))
+        if (!ready) {
+          rejectReady(new Error(`WinAutomationWorker failed to start${stderr ? `: ${stderr.trim().slice(0, 240)}` : ''}`))
+        }
       })
       proc.on('error', (err) => {
+        clearTimeout(readyTimer)
         if (!ready) rejectReady(err)
       })
     })
-
-    return this.readyPromise
   }
 
   async warmup(): Promise<void> {
@@ -1127,12 +1275,46 @@ export async function openWindowsPath(targetPath: string, label = targetPath): P
   }
 }
 
+export function resolveBrowserExecutable(prefer: 'chrome' | 'msedge' = 'chrome'): { path: string; proc: string } | null {
+  const local = process.env.LOCALAPPDATA || ''
+  const pf = process.env.ProgramFiles || 'C:\\Program Files'
+  const pf86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)'
+  const chrome = [
+    join(pf, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+    join(pf86, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+    join(local, 'Google', 'Chrome', 'Application', 'chrome.exe')
+  ]
+  const edge = [
+    join(pf86, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+    join(pf, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+    join(local, 'Microsoft', 'Edge', 'Application', 'msedge.exe')
+  ]
+  const ordered = prefer === 'msedge' ? [...edge, ...chrome] : [...chrome, ...edge]
+  for (const candidate of ordered) {
+    if (candidate && existsSync(candidate)) {
+      return { path: candidate, proc: /msedge\.exe$/i.test(candidate) ? 'msedge' : 'chrome' }
+    }
+  }
+  return null
+}
+
+function launchDetached(file: string, args: string[] = []): Promise<boolean> {
+  return new Promise((resolve) => {
+    const child = spawn(file, args, { detached: true, stdio: 'ignore', windowsHide: true })
+    child.once('error', () => resolve(false))
+    child.once('spawn', () => {
+      child.unref()
+      resolve(true)
+    })
+  })
+}
+
 export async function openAllowedApp(appName: string): Promise<WinActionResult> {
   const key = appName.trim().toLowerCase()
   const alias = APP_ALLOWLIST[key]
   try {
     if (alias) {
-      const aliased = await worker.call('open_app', { target: alias, label: appName }, 8000)
+      const aliased = await worker.call('open_app', { target: alias, label: appName }, 12000)
       if (aliased.ok) {
         return {
           ok: true,
@@ -1142,13 +1324,32 @@ export async function openAllowedApp(appName: string): Promise<WinActionResult> 
       }
     }
     const res = await worker.call('open_any_app', { query: appName, label: appName }, 15000)
+    if (res.ok) {
+      return {
+        ok: true,
+        action: 'open_app',
+        summary: String(res.summary || `Opened ${appName}.`)
+      }
+    }
+    if (alias === 'chrome' || alias === 'msedge' || key === 'browser' || key === 'chrome' || key === 'edge') {
+      const browser = resolveBrowserExecutable(alias === 'msedge' || key === 'edge' ? 'msedge' : 'chrome')
+      if (browser && await launchDetached(browser.path)) {
+        return { ok: true, action: 'open_app', summary: `Opened ${appName}.` }
+      }
+    }
     return {
-      ok: Boolean(res.ok),
+      ok: false,
       action: 'open_app',
-      summary: String(res.summary || (res.ok ? `Opened ${appName}.` : `Could not open ${appName}.`)),
-      error: res.ok ? undefined : String(res.error || res.summary || `Could not open ${appName}.`)
+      summary: String(res.summary || `Could not open ${appName}.`),
+      error: String(res.error || res.summary || `Could not open ${appName}.`)
     }
   } catch (err) {
+    if (alias === 'chrome' || alias === 'msedge' || key === 'browser' || key === 'chrome' || key === 'edge') {
+      const browser = resolveBrowserExecutable(alias === 'msedge' || key === 'edge' ? 'msedge' : 'chrome')
+      if (browser && await launchDetached(browser.path)) {
+        return { ok: true, action: 'open_app', summary: `Opened ${appName}.` }
+      }
+    }
     return {
       ok: false,
       action: 'open_app',
@@ -1164,9 +1365,25 @@ export async function openUrlInBrowser(url: string): Promise<WinActionResult> {
     return { ok: false, action: 'open_url', summary: 'Only http/https URLs are permitted.' }
   }
   try {
-    const res = await worker.call('open_url', { url: clean }, 5000)
-    return { ok: Boolean(res.ok), action: 'open_url', summary: String(res.summary || `Opened ${clean}`) }
+    const res = await worker.call('open_url', { url: clean }, 8000)
+    if (res.ok) {
+      return { ok: true, action: 'open_url', summary: String(res.summary || `Opened ${clean}`) }
+    }
+    const browser = resolveBrowserExecutable('chrome')
+    if (browser && await launchDetached(browser.path, [clean])) {
+      return { ok: true, action: 'open_url', summary: `Opened ${clean}` }
+    }
+    return {
+      ok: false,
+      action: 'open_url',
+      summary: String(res.summary || `Failed to open ${clean}`),
+      error: String(res.error || res.summary || `Failed to open ${clean}`)
+    }
   } catch (err) {
+    const browser = resolveBrowserExecutable('chrome')
+    if (browser && await launchDetached(browser.path, [clean])) {
+      return { ok: true, action: 'open_url', summary: `Opened ${clean}` }
+    }
     return {
       ok: false,
       action: 'open_url',
