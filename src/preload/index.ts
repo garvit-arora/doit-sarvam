@@ -24,6 +24,8 @@ const api = {
   setAnnotationColor: (color: string) => ipcRenderer.invoke('doit:setAnnotationColor', color),
   setConsent: (kind: 'mic' | 'screen', granted: boolean) =>
     ipcRenderer.invoke('doit:setConsent', kind, granted),
+  openMicrophoneSettings: () => ipcRenderer.invoke('doit:openMicrophoneSettings'),
+  microphoneUnavailable: () => ipcRenderer.invoke('doit:microphoneUnavailable'),
   selectDisplay: (id: string) => ipcRenderer.invoke('doit:selectDisplay', id),
   updateModelConfig: (patch: Record<string, unknown>) =>
     ipcRenderer.invoke('doit:updateModelConfig', patch),

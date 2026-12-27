@@ -29,6 +29,9 @@ import type {
 } from '../shared/types'
 
 export interface TaskEngineCallbacks {
+  openWebsite?: (url: string) => Promise<void>
+  requestScreenConsent?: () => Promise<boolean>
+  captureScreen?: typeof captureScreenBase64Png
   onTaskUpdate: (task: TaskRecord) => void
   onApprovalNeeded: (approval: ApprovalRequest) => void
   onAskUser?: (ask: VisionAskRequest) => Promise<VisionAskReply>
@@ -307,7 +310,8 @@ export class TaskEngine {
         task.updatedAt = new Date().toISOString()
         this.callbacks.onTaskUpdate({ ...task })
 
-        await this.executeStep(task, step, prefs)
+        await this.executeStep(task, step, this.callbacks.getRuntimePrefs?.())
+        if (this.cancelledTasks.has(task.id)) break
         if ((step.status as string) === 'FAILED') {
           task.status = 'FAILED'
           task.spokenSummary = step.error || `Step "${step.title}" failed.`
@@ -348,6 +352,29 @@ export class TaskEngine {
     }
 
     return task
+  }
+
+  private async allowScreenCapture(task: TaskRecord, step: TaskStep): Promise<boolean> {
+    if (this.callbacks.getRuntimePrefs?.()?.screenConsent !== false) return true
+    if (await this.callbacks.requestScreenConsent?.() &&
+        this.callbacks.getRuntimePrefs?.()?.screenConsent === true &&
+        !this.cancelledTasks.has(task.id)) return true
+    step.status = 'FAILED'
+    step.error = 'Screen access is off. Enable Screen capture in DOIT Settings and try again.'
+    return false
+  }
+
+  private async openWebsite(address: string) {
+    const url = URL.canParse(address) ? new URL(address) : null
+    if (url && (url.protocol === 'https:' || url.protocol === 'http:') && this.callbacks.openWebsite) {
+      try {
+        await this.callbacks.openWebsite(url.href)
+        return { ok: true, summary: 'Opened ' + url.href }
+      } catch {
+        // Try a directly resolved Windows browser if no default browser accepted the link.
+      }
+    }
+    return openUrlInBrowser(address)
   }
 
   private async executeStep(
@@ -470,7 +497,7 @@ export class TaskEngine {
         ok = res.ok
         summary = res.summary
       } else if (step.tool === 'win_open_url') {
-        const res = await openUrlInBrowser(String(step.args.url || ''))
+        const res = await this.openWebsite(String(step.args.url || ''))
         ok = res.ok
         summary = res.summary
       } else if (step.tool === 'win_type_text') {
@@ -486,21 +513,13 @@ export class TaskEngine {
           ? `${res.summary}${fg.title ? ` [focus: ${fg.title}]` : ''}`
           : res.error || res.summary
       } else if (step.tool === 'win_capture_screen') {
-        if (prefs && !prefs.screenConsent) {
+        if (!await this.allowScreenCapture(task, step)) {
           step.durationMs = Date.now() - start
-          step.status = 'FAILED'
-          step.error = 'Screen capture permission was not granted. Enable Screen Access in Settings.'
-          task.routeHistory.push({
-            stepId: step.id,
-            route: step.route,
-            reason: step.error,
-            outcome: 'failed',
-            timestamp: new Date().toISOString()
-          })
           return
         }
         task.metrics.screenshots += 1
-        const cap = await captureScreenBase64Png(prefs?.selectedDisplayBounds)
+        const capture = this.callbacks.captureScreen ?? captureScreenBase64Png
+        const cap = await capture(prefs?.selectedDisplayBounds)
         ok = cap.ok
         summary = cap.ok
           ? `Captured screen ${cap.width}x${cap.height} (${Math.round((cap.base64Png?.length || 0) / 1024)} KB PNG)`
@@ -523,10 +542,8 @@ export class TaskEngine {
     }
 
     if (step.route === 'freefall-vision' || step.usesDesktopControl) {
-      if (prefs && !prefs.screenConsent) {
+      if (!await this.allowScreenCapture(task, step)) {
         step.durationMs = Date.now() - start
-        step.status = 'FAILED'
-        step.error = 'Screen capture consent required before visual control.'
         return
       }
 
@@ -645,13 +662,11 @@ export class TaskEngine {
       }
 
       // Unimplemented API/stub steps must do real work. Never invent "Verified …" evidence.
-      if (prefs && !prefs.screenConsent) {
+      if (!await this.allowScreenCapture(task, step)) {
         step.durationMs = Date.now() - start
-        step.status = 'FAILED'
-        step.error = 'Screen capture consent required before visual control.'
         return
       }
-      if (hasVisionKey() && prefs?.screenConsent) {
+      if (hasVisionKey() && this.callbacks.getRuntimePrefs?.()?.screenConsent) {
         const bounds = prefs?.selectedDisplayBounds || { x: 0, y: 0, width: 1536, height: 960 }
         this.visualLoopActive = true
         this.pendingRedirect = null

@@ -33,6 +33,8 @@ export interface DoitAPI {
   setCursorSpeed: (speed: CursorSpeed) => Promise<RuntimeSnapshot>
   setAnnotationColor: (color: string) => Promise<RuntimeSnapshot>
   setConsent: (kind: 'mic' | 'screen', granted: boolean) => Promise<RuntimeSnapshot>
+  openMicrophoneSettings: () => Promise<void>
+  microphoneUnavailable: () => Promise<void>
   selectDisplay: (id: string) => Promise<RuntimeSnapshot>
   updateModelConfig: (patch: Partial<ModelConfig>) => Promise<RuntimeSnapshot>
   addAnnotation: (ann: Omit<ScreenAnnotation, 'id' | 'createdAt' | 'expiresAt'>) => Promise<ScreenAnnotation>

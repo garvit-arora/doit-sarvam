@@ -1,7 +1,7 @@
 // DOIT Main Process Runtime — connects Sarvam, Freefall, OpenClaw planner,
 // Policy engine, Workflow Memory, Task engine, displays, consent, annotations, and IPC.
 
-import { app, clipboard, ipcMain, screen } from 'electron'
+import { app, clipboard, dialog, ipcMain, screen, shell, systemPreferences, type MessageBoxOptions } from 'electron'
 import { mkdirSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { DOIT_STT_KEYTERMS, RealtimeSttSession, SarvamProvider } from '../../packages/sarvam-provider'
@@ -68,7 +68,7 @@ import {
 } from '../../packages/shared/voiceTurn'
 import { PolicyEngine } from '../../packages/policy-engine'
 import { WorkflowMemoryStore } from '../../packages/workflow-memory'
-import { planResponsibility } from '../../packages/openclaw-adapter'
+import { planResponsibility, resolveWebsiteRequest } from '../../packages/openclaw-adapter'
 import { TaskEngine } from '../../packages/task-engine'
 import { DEFAULT_SHORTCUTS, registerDoitShortcuts } from './shortcuts'
 import { DoitWindowManager } from './windows'
@@ -181,6 +181,8 @@ export class DoitRuntime {
     this.selectedDisplayId = displays.find((d) => d.primary)?.id || displays[0]?.id || ''
 
     this.taskEngine = new TaskEngine(this.freefall, {
+      openWebsite: (url) => shell.openExternal(url),
+      requestScreenConsent: () => this.requestScreenAccess(),
       onTaskUpdate: (task) => {
         if (task.status === 'RUNNING') {
           this.setCompanion('executing', task.steps.find((s) => s.status === 'RUNNING')?.title || 'Working…')
@@ -363,16 +365,13 @@ export class DoitRuntime {
     this.emitSnapshot()
   }
 
-  toggleListening(): void {
-    if (!this.micConsent) {
-      this.publishReply('answer', 'DOIT', 'Allow microphone access in Settings to start listening.')
-      return
-    }
+  async toggleListening(): Promise<void> {
     if (this.micActive) {
       this.micActive = false
       if (!this.companionPrefs.wakeWordEnabled) void this.stopRealtimeListen()
       this.setCompanion('idle', 'Ready')
     } else {
+      if (!this.micConsent && !await this.requestMicrophoneAccess(true)) return
       this.micActive = true
       this.setCompanion('listening', 'Listening…')
     }
@@ -785,7 +784,7 @@ export class DoitRuntime {
           Boolean(this.brain.lastDesktopIntent) && looksLikeFailedActionFollowUp(next.text)
 
         const isExplicitDesktopAction =
-          isRetryFollowUp ||
+          isRetryFollowUp || Boolean(resolveWebsiteRequest(next.text)) ||
           /\b(start\s*menu|open\s+|launch\s+|start\s+|play\s+|click\s+|press\s+|scroll\s+|fill\s+|type\s+|write\s+|draft\s+|mail\s+|email\s+|gmail|search\s+|google\s+|youtube|apply\s+(?:to|for)|jobs?|linkedin|resume|cv|recruiter|assignment|deadline|organize|sort|screenshot|observe\s+screen|capture\s+screen|screen\s+dekho|on\s+my\s+screen|analyze\s+screen|analyse\s+screen|first\s+video|second\s+video|show\s+me\s+where|point\s+to|circle\s+|highlight\s+|notepad|chrome|tab|window|folder|file|kholo|khol\s+do|chalu\s+karo|downloads|documents|desktop|settings)\b/.test(
             lower
           )
@@ -1040,6 +1039,71 @@ export class DoitRuntime {
     this.emitSnapshot()
   }
 
+  private showPermissionMessage(options: MessageBoxOptions) {
+    const parent = this.windows.settingsWin?.isFocused() ? this.windows.settingsWin : this.windows.orbWin
+    return parent && !parent.isDestroyed()
+      ? dialog.showMessageBox(parent, options)
+      : dialog.showMessageBox(options)
+  }
+
+  private async requestScreenAccess(): Promise<boolean> {
+    if (this.screenConsent) return true
+    const { response } = await this.showPermissionMessage({
+      type: 'question',
+      title: 'DOIT screen access',
+      message: 'Allow DOIT to capture your screen?',
+      detail: 'DOIT needs a screenshot for the requested task. Screen understanding can send screenshots to the DOIT gateway. You can turn this off in DOIT Settings.',
+      buttons: ['Allow', 'Not now'],
+      defaultId: 1,
+      cancelId: 1
+    })
+    if (response === 0) this.setScreenAccess(true)
+    return this.screenConsent
+  }
+
+  private setScreenAccess(granted: boolean): void {
+    this.screenConsent = this.companionPrefs.screenConsent = granted
+    if (!granted && this.taskEngine.isVisualLoopActive()) this.taskEngine.stopTask()
+    this.persistPrefs()
+  }
+
+  private async requestMicrophoneAccess(confirm: boolean): Promise<boolean> {
+    if (confirm) {
+      const { response } = await this.showPermissionMessage({
+        type: 'question',
+        title: 'DOIT microphone access',
+        message: 'Allow DOIT to use your microphone?',
+        detail: 'DOIT uses the microphone when you start listening or turn on the wake phrase. Audio is sent for transcription.',
+        buttons: ['Allow', 'Not now'],
+        defaultId: 1,
+        cancelId: 1
+      })
+      if (response !== 0) return false
+    }
+    if (process.platform === 'win32') {
+      const status = systemPreferences.getMediaAccessStatus('microphone')
+      if (status === 'denied' || status === 'restricted') {
+        await this.showMicrophoneSettings()
+        return false
+      }
+    }
+    this.micConsent = this.companionPrefs.micConsent = true
+    this.persistPrefs()
+    return true
+  }
+
+  private async showMicrophoneSettings(): Promise<void> {
+    const { response } = await this.showPermissionMessage({
+      type: 'warning',
+      title: 'DOIT microphone access',
+      message: 'DOIT could not access a microphone.',
+      detail: 'In Windows Microphone privacy settings, turn on Microphone access and Let desktop apps access your microphone. If DOIT has its own switch, turn it on too. Then return to DOIT and retry.',
+      buttons: ['Open Windows Settings', 'Close'],
+      cancelId: 1
+    })
+    if (response === 0) await shell.openExternal('ms-settings:privacy-microphone')
+  }
+
   private saveCurrentRoutine(intent: string): void {
     const clean = intent.trim()
     if (!clean) return
@@ -1157,7 +1221,7 @@ export class DoitRuntime {
         return
       }
       if (action.kind === 'read_screen' || (action.kind === 'screenshot' && action.mode === 'read_text')) {
-        if (!this.screenConsent) {
+        if (!await this.requestScreenAccess()) {
           await this.replyToUser(intent, source, 'Allow screen access first so I can read this window.', 'Allow screen access first.')
           return
         }
@@ -1266,7 +1330,7 @@ export class DoitRuntime {
         return
       }
       if (action.kind === 'screenshot') {
-        if (!this.screenConsent) {
+        if (!await this.requestScreenAccess()) {
           await this.replyToUser(intent, source, 'Allow screen access first so I can take a screenshot.', 'Allow screen access first.')
           return
         }
@@ -1429,8 +1493,8 @@ export class DoitRuntime {
 
   registerIpc(): void {
     ipcMain.handle('doit:getSnapshot', () => this.getSnapshot())
-    ipcMain.handle('doit:toggleListening', () => {
-      this.toggleListening()
+    ipcMain.handle('doit:toggleListening', async () => {
+      await this.toggleListening()
       return this.getSnapshot()
     })
     ipcMain.handle('doit:stopAll', () => {
@@ -1561,23 +1625,29 @@ export class DoitRuntime {
       }
       return this.getSnapshot()
     })
-    ipcMain.handle('doit:setConsent', (_, kind: 'mic' | 'screen', granted: boolean) => {
+    ipcMain.handle('doit:setConsent', async (_, kind: 'mic' | 'screen', granted: boolean) => {
       if (kind === 'mic') {
-        this.micConsent = this.companionPrefs.micConsent = granted === true
-        if (!this.micConsent) {
+        if (granted === true) await this.requestMicrophoneAccess(false)
+        else {
+          this.micConsent = this.companionPrefs.micConsent = false
           this.micActive = false
           this.dictationActive = false
           this.clearPendingVoice()
           void this.stopRealtimeListen()
           if (this.companionState === 'listening') this.setCompanion('idle', 'Ready')
+          this.persistPrefs()
         }
       }
-      if (kind === 'screen') {
-        this.screenConsent = this.companionPrefs.screenConsent = granted === true
-        if (!this.screenConsent && this.taskEngine.isVisualLoopActive()) this.taskEngine.stopTask()
-      }
-      this.persistPrefs()
+      if (kind === 'screen') this.setScreenAccess(granted === true)
       return this.getSnapshot()
+    })
+    ipcMain.handle('doit:openMicrophoneSettings', () => shell.openExternal('ms-settings:privacy-microphone'))
+    ipcMain.handle('doit:microphoneUnavailable', async (event) => {
+      if (event.sender !== this.windows.orbWin?.webContents || !this.micActive) return
+      this.micActive = false
+      void this.stopRealtimeListen()
+      if (this.companionState === 'listening') this.setCompanion('idle', 'Stopped')
+      await this.showMicrophoneSettings()
     })
     ipcMain.handle('doit:selectDisplay', (_, id: string) => {
       this.selectedDisplayId = String(id || '')

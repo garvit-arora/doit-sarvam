@@ -250,7 +250,51 @@ describe('DOIT Autonomous Personal Execution OS', () => {
     const task = await planResponsibility('observe screen', 'en-IN', 'voice', sarvam, policy, 'drive')
     const res = await engine.runTask(task)
     assert.equal(res.status, 'FAILED')
-    assert.ok((res.spokenSummary || '').toLowerCase().includes('permission'))
+    assert.match(res.spokenSummary || '', /Screen access is off/)
+  })
+
+  it('continues the same capture task after the user grants screen access', async () => {
+    let screenConsent = false
+    let captures = 0
+    const engine = new TaskEngine(new FreefallAdapter(), {
+      onTaskUpdate: () => {},
+      onApprovalNeeded: () => {},
+      onCursorHint: () => {},
+      getRuntimePrefs: () => ({
+        mode: 'drive', cursorSpeed: 'normal', annotationColor: '#2ea8e6', screenConsent
+      }),
+      requestScreenConsent: async () => { screenConsent = true; return true },
+      captureScreen: async () => {
+        assert.equal(screenConsent, true)
+        captures += 1
+        return { ok: true, x: 0, y: 0, width: 800, height: 600, mimeType: 'image/png', base64Png: 'test' }
+      }
+    })
+    const task = await planResponsibility('observe screen', 'en-IN', 'text', new SarvamProvider({ apiKey: '' }), new PolicyEngine())
+    assert.equal((await engine.runTask(task)).status, 'COMPLETED')
+    assert.equal(captures, 1)
+  })
+
+  it('opens Scribd and direct links without screen access', async () => {
+    const opened: string[] = []
+    const engine = new TaskEngine(new FreefallAdapter(), {
+      onTaskUpdate: () => {},
+      onApprovalNeeded: () => {},
+      onCursorHint: () => {},
+      openWebsite: async (address) => { opened.push(address) },
+      requestScreenConsent: async () => { assert.fail('Opening a website must not request screen access') },
+      getRuntimePrefs: () => ({
+        mode: 'drive', cursorSpeed: 'normal', annotationColor: '#2ea8e6', screenConsent: false
+      })
+    })
+    const sarvam = new SarvamProvider({ apiKey: '' })
+    const policy = new PolicyEngine()
+    for (const intent of ['open Scribd', 'open website of Scribd', 'scribd.com', 'open https://example.com/?x=1&y=2']) {
+      const task = await planResponsibility(intent, 'en-IN', 'text', sarvam, policy)
+      assert.equal(task.steps[0].tool, 'win_open_url')
+      assert.equal((await engine.runTask(task)).status, 'COMPLETED')
+    }
+    assert.deepEqual(opened, ['https://www.scribd.com/', 'https://www.scribd.com/', 'https://scribd.com/', 'https://example.com/?x=1&y=2'])
   })
 
   it('supports immediate stop & cancellation during awaiting approval', async () => {

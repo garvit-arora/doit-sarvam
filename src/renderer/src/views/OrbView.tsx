@@ -736,7 +736,7 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
       }
     }
 
-    void window.DOIT?.startRealtimeListen?.()
+    const startRealtime = () => void window.DOIT?.startRealtimeListen?.()
       .then((res) => {
         if (cancelled) return
         streamSettled = true
@@ -830,18 +830,17 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
       navigator.mediaDevices.getUserMedia({ audio: constraints })
 
     startMic(audioConstraint)
-      .catch(() => startMic({
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-        channelCount: 1
-      }))
+      .catch((error: DOMException) => {
+        if (error.name !== 'OverconstrainedError' && error.name !== 'NotFoundError') throw error
+        return startMic({ echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 })
+      })
       .then((stream) => {
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop())
           return
         }
         streamRef.current = stream
+        startRealtime()
 
         const ctx = new AudioContext()
         audioCtxRef.current = ctx
@@ -983,8 +982,13 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
         ;(ctx as AudioContext & { __doitVisCleanup?: () => void }).__doitVisCleanup = prevCleanup
       })
       .catch(() => {
+        if (cancelled) return
         setAmp(0)
         setIsSpeaking(false)
+        if (voiceSessionActive) {
+          setVoiceSessionActive(false)
+          void window.DOIT?.microphoneUnavailable().catch(() => {})
+        }
       })
 
     return () => {
@@ -1023,8 +1027,6 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
 
   useEffect(() => {
     if (!showOnboarding || onboardStep !== 2) return
-    setVoiceSessionActive(true)
-    if (!isListening) window.DOIT?.toggleListening()
     return () => {
       setVoiceSessionActive(false)
       void window.DOIT?.getSnapshot?.().then((snap) => {
@@ -1067,7 +1069,6 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
   const handleMicClick = () => {
     if (dragRef.current.moved) return
     dismissVoiceTip()
-    setVoiceSessionActive(true)
     if (!isListening) window.DOIT?.toggleListening()
   }
 
@@ -1413,6 +1414,9 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
               onClose={finishOnboarding}
               onSkip={finishOnboarding}
               onBack={() => setOnboardStep((s) => Math.max(0, s - 1))}
+              onMicAccess={(granted) => window.DOIT?.setConsent('mic', granted)}
+              onScreenAccess={(granted) => window.DOIT?.setConsent('screen', granted)}
+              onWindowsMicSettings={() => window.DOIT?.openMicrophoneSettings()}
               onToggleStartup={() => window.DOIT?.setStartup(!(snapshot?.launchAtStartup ?? false))}
               onToggleSpeak={() => {
                 const next = !speakReplies
@@ -1420,8 +1424,8 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
                 if (!next) stopLocalSpeech()
               }}
               onSpeak={() => {
-                setVoiceSessionActive(true)
-                if (!isListening) window.DOIT?.toggleListening()
+                if (voiceSessionActive) setVoiceSessionActive(false)
+                window.DOIT?.toggleListening()
               }}
               onDemoFilled={() => {
                 setVoiceSessionActive(false)
@@ -1430,23 +1434,8 @@ export const OrbView: React.FC<OrbViewProps> = ({ snapshot }) => {
               }}
               onContinue={() => {
                 if (onboardStep === 0) setOnboardStep(1)
-                else if (onboardStep === 1) {
-                  void (async () => {
-                    try {
-                      await window.DOIT?.setConsent('mic', true)
-                      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-                      stream.getTracks().forEach((t) => t.stop())
-                    } catch {
-                      await window.DOIT?.setConsent('mic', false)
-                    }
-                    try {
-                      await window.DOIT?.setConsent('screen', true)
-                    } catch {
-                      await window.DOIT?.setConsent('screen', false)
-                    }
-                    setOnboardStep(2)
-                  })()
-                } else if (onboardStep === 2) {
+                else if (onboardStep === 1) setOnboardStep(2)
+                else if (onboardStep === 2) {
                   setOnboardStep(3)
                 } else {
                   finishOnboarding()

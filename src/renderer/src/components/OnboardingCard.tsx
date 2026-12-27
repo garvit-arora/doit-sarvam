@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react'
-import { Mic, Monitor, X } from 'lucide-react'
+import { Mic, Monitor, Square, X } from 'lucide-react'
+import { DoitMark } from './DoitMark'
 import { HoverTip } from './HoverTip'
 
 const SAMPLE_FORMS = [
@@ -50,6 +51,9 @@ export function OnboardingCard({
   onBack,
   onSkip,
   onContinue,
+  onMicAccess,
+  onScreenAccess,
+  onWindowsMicSettings,
   onToggleStartup,
   onToggleSpeak,
   onSpeak,
@@ -66,6 +70,9 @@ export function OnboardingCard({
   onBack: () => void
   onSkip: () => void
   onContinue: () => void
+  onMicAccess: (granted: boolean) => void
+  onScreenAccess: (granted: boolean) => void
+  onWindowsMicSettings: () => void
   onToggleStartup: () => void
   onToggleSpeak: () => void
   onSpeak: () => void
@@ -97,22 +104,32 @@ export function OnboardingCard({
 
   const title =
     step === 0 ? 'Welcome to DOIT' : step === 1 ? 'Allow access' : step === 2 ? 'Try a task' : 'Ready to start'
-  const action = step === 0 ? 'Continue' : step === 1 ? 'Allow' : step === 2 ? (filled ? 'Continue' : 'Fill form') : 'Start'
+  const action = step === 3 ? 'Start' : step === 2 && !filled ? 'Fill form' : 'Continue'
   const canContinue = step !== 2 || filled
 
   return (
-    <div key={step} data-interactive="true" className="doit-onboard">
+    <div key={step} role="dialog" aria-modal="true" aria-labelledby="doit-onboarding-title" data-interactive="true" className={`doit-onboard ${step === 0 ? 'doit-onboard-welcome' : ''}`}>
+      {step === 0 && (
+        <div className="doit-onboard-preview" aria-hidden="true">
+          <div className="doit-onboard-preview-pill">
+            <span>Ask DOIT</span>
+            <Mic size={18} />
+            <span className="doit-onboard-preview-stop"><Square size={12} fill="currentColor" /></span>
+          </div>
+          <DoitMark size={64} />
+        </div>
+      )}
       <div className="doit-onboard-head doit-onboard-fade">
         <div>
-          <div className="doit-onboard-title">{title}</div>
-          <div className="doit-onboard-steps">
+          <h1 id="doit-onboarding-title" className="doit-onboard-title">{title}</h1>
+          {step !== 0 && <div className="doit-onboard-steps" aria-label={`Step ${step + 1} of 4`}>
             {[0, 1, 2, 3].map((i) => (
               <span key={i} className={i === step ? 'is-active' : ''} />
             ))}
-          </div>
+          </div>}
         </div>
         <HoverTip label="Close" side="left">
-          <button type="button" onClick={onClose} className="doit-onboard-close">
+          <button type="button" aria-label="Close setup" onClick={onClose} className="doit-onboard-close">
             <X className="w-4 h-4" />
           </button>
         </HoverTip>
@@ -120,17 +137,8 @@ export function OnboardingCard({
 
       {step === 0 && (
         <div className="doit-onboard-body doit-onboard-fade">
-          <div className="doit-onboard-lead">Tell DOIT what you want done.</div>
           <div className="doit-onboard-copy">
-            Speak or type a task. DOIT can answer, open apps, work on your screen, and ask when a detail is missing.
-          </div>
-          <div className="doit-onboard-line">
-            <div className="doit-onboard-label">Speak naturally</div>
-            <div className="doit-onboard-hint">Ctrl+Shift+Space starts listening.</div>
-          </div>
-          <div className="doit-onboard-line">
-            <div className="doit-onboard-label">Ask when unsure</div>
-            <div className="doit-onboard-hint">If a name or detail is missing, DOIT will ask.</div>
+            Speak or type to open apps, get answers, and work on your Windows PC.
           </div>
         </div>
       )}
@@ -145,8 +153,11 @@ export function OnboardingCard({
                 <div className="doit-onboard-hint">Used when you talk to DOIT.</div>
               </div>
             </div>
-            <span className="doit-onboard-hint">{micAllowed ? 'Allowed' : 'Needed'}</span>
+            <SharpToggle checked={micAllowed} onChange={onMicAccess} label="Allow microphone access" />
           </div>
+          <button type="button" className="doit-onboard-btn self-start" onClick={onWindowsMicSettings}>
+            Open Windows microphone settings
+          </button>
           <div className="doit-onboard-line doit-onboard-split">
             <div className="flex items-start gap-3 min-w-0">
               <Monitor className="w-4 h-4 mt-1 text-white/70 shrink-0" />
@@ -155,7 +166,7 @@ export function OnboardingCard({
                 <div className="doit-onboard-hint">Lets DOIT see the window it is working on.</div>
               </div>
             </div>
-            <span className="doit-onboard-hint">{screenAllowed ? 'Allowed' : 'Needed'}</span>
+            <SharpToggle checked={screenAllowed} onChange={onScreenAccess} label="Allow screen capture" />
           </div>
         </div>
       )}

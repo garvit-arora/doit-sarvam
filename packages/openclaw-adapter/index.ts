@@ -120,6 +120,18 @@ export async function planResponsibility(
   }
 }
 
+export function resolveWebsiteRequest(intent: string): URL | null {
+  const target = intent.trim()
+    .replace(/^(?:please\s+)?(?:open|launch|go\s+to|visit)\s+(?:the\s+)?(?:website\s+(?:of|for)\s+)?/i, '')
+    .replace(/\s+(?:website|please|kholo|khol\s+do)$/i, '')
+  if (/^scribd$/i.test(target)) return new URL('https://www.scribd.com/')
+  if (/\s/.test(target)) return null
+  if (/^https?:\/\//i.test(target)) return URL.canParse(target) ? new URL(target) : null
+  if (!/^(?:[\w-]+\.)+(?:com|org|net|edu|gov|io|in|co)(?::\d+)?(?:[/?#].*)?$/i.test(target)) return null
+  const address = 'https://' + target
+  return URL.canParse(address) ? new URL(address) : null
+}
+
 function buildDeterministicSteps(intent: string): Array<{
   title: string
   description: string
@@ -130,6 +142,17 @@ function buildDeterministicSteps(intent: string): Array<{
   args?: Record<string, unknown>
 }> {
   const lower = intent.toLowerCase().trim()
+  const website = resolveWebsiteRequest(intent)
+  if (website) {
+    return [{
+      title: 'Open ' + website.hostname,
+      description: 'Open the website in the default browser.',
+      forceRoute: 'browser-mcp',
+      forceTool: 'win_open_url',
+      usesDesktopControl: false,
+      args: { url: website.href }
+    }]
+  }
 
   // "Open the mail" must launch a real inbox. Do this before generic mail routing,
   // which previously planned stub API steps and reported Done without opening anything.

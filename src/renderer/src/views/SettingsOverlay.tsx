@@ -150,9 +150,15 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({ snapshot }) =>
             <div className="doit-card">
               <ToggleRow
                 label="Microphone"
+                hint="Allows DOIT to listen when you start voice input."
                 checked={snapshot?.micConsent ?? false}
                 onChange={(val) => window.DOIT?.setConsent('mic', val)}
               />
+              <div className="doit-setting-block">
+                <button type="button" className="doit-onboard-btn" onClick={() => window.DOIT?.openMicrophoneSettings()}>
+                  Open Windows microphone settings
+                </button>
+              </div>
               <div className="doit-setting-block">
                 <div className="doit-setting-label mb-2">Listening microphone</div>
                 <select

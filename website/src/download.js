@@ -1,2 +1,2 @@
 export const DOIT_DOWNLOAD_URL =
-  'https://github.com/garvit-arora/doit-sarvam/releases/download/v1.4.2/DOIT-Setup-1.4.2.exe'
+  'https://github.com/garvit-arora/doit-sarvam/releases/download/v1.4.3/DOIT-Setup-1.4.3.exe'
