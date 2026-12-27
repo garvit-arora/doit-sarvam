@@ -2,7 +2,7 @@ import Logo from '../../Logo.jsx';
 import RallyWordmark from './RallyWordmark.jsx';
 
 const groups = [
-  ['Product', [['Features','#features'],['GitHub','https://github.com/garvit-arora/doit-sarvam'],['Architecture','https://github.com/garvit-arora/doit-sarvam']]],
+  ['Product', [['Features','#features'],['Privacy','/privacy'],['GitHub','https://github.com/garvit-arora/doit-sarvam'],['Architecture','https://github.com/garvit-arora/doit-sarvam']]],
   ['Stack', [['Sarvam Saaras v4','https://docs.sarvam.ai'],['Sarvam 105B','https://docs.sarvam.ai'],['Bulbul v3','https://docs.sarvam.ai'],['Azure OpenAI','https://azure.microsoft.com']]],
   ['Bugg Off', [['Hackathon Wall','https://www.sarvam.ai/year-end-hackathon/wall'],['Repository','https://github.com/garvit-arora/doit-sarvam']]],
 ];
