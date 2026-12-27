@@ -7,7 +7,7 @@ import { dirname, join } from 'path'
 import { DoitWindowManager } from './windows'
 import { createDoitTray, createDoitTrayIcon, getDoitAppIcon } from './tray'
 import { DoitRuntime } from './runtime'
-import { shutdownWinWorker, warmupWinWorker } from '../../packages/freefall-adapter/winDesktop'
+import { shutdownWinWorker } from '../../packages/freefall-adapter/winDesktop'
 import { resetVisionFailoverState } from '../../packages/vision-agent'
 
 app.commandLine.appendSwitch('disable-renderer-backgrounding')
@@ -158,8 +158,6 @@ app.whenReady().then(() => {
   })
 
   runtime.registerShortcuts()
-  // Pre-warm the persistent Win32 automation worker in the background so first action is instant
-  warmupWinWorker()
 
   // Hot-reload vision keys from .env on save so pasting GROQ_API_KEY / OPENROUTER_API_KEY works immediately
   if (activeEnvPath) {

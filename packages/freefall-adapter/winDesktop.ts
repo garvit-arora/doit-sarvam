@@ -906,21 +906,40 @@ interface PendingCall {
   timer: NodeJS.Timeout
 }
 
+class WindowsHelperBlockedError extends Error {
+  constructor() {
+    super('Windows security blocked the desktop helper. Browser searches and email drafts still work. Screen capture and desktop control need the helper.')
+  }
+}
+
+function workerStartupError(stderr: string, timedOut = false): Error {
+  if (/ScriptContainedMaliciousContent|malicious content|blocked by (?:your )?antivirus/i.test(stderr)) {
+    return new WindowsHelperBlockedError()
+  }
+  const detail = stderr.trim().slice(0, 240)
+  return new Error('Windows desktop helper failed to start' + (detail ? ': ' + detail : timedOut ? ': timed out' : '.'))
+}
+
 class WinAutomationWorker {
   private proc: ChildProcessWithoutNullStreams | null = null
   private readyPromise: Promise<void> | null = null
+  private blockedError: WindowsHelperBlockedError | null = null
   private pending = new Map<string, PendingCall>()
   private buffer = ''
   private seq = 0
 
   private ensureStarted(): Promise<void> {
-    if (this.proc && !this.proc.killed && this.readyPromise) {
-      return this.readyPromise
-    }
+    if (this.blockedError) return Promise.reject(this.blockedError)
+    if (this.readyPromise) return this.readyPromise
 
     this.readyPromise = this.startWorker(WORKER_SCRIPT, 'doit-win-worker.ps1').catch((error: Error) => {
+      if (error instanceof WindowsHelperBlockedError) throw error
       console.warn('[DOIT Windows] Full helper did not start. Using fallback:', error.message)
       return this.startWorker(MINIMAL_WORKER_SCRIPT, 'doit-win-worker-fallback.ps1')
+    }).catch((error: Error) => {
+      if (error instanceof WindowsHelperBlockedError) this.blockedError = error
+      this.readyPromise = null
+      throw error
     })
     return this.readyPromise
   }
@@ -946,7 +965,7 @@ class WinAutomationWorker {
         } catch {
           // ignore
         }
-        rejectReady(new Error(`WinAutomationWorker failed to start${stderr ? `: ${stderr.trim().slice(0, 240)}` : ': timed out'}`))
+        rejectReady(workerStartupError(stderr, true))
       }, 15000)
 
       const onData = (chunk: Buffer) => {
@@ -984,7 +1003,7 @@ class WinAutomationWorker {
         stderr += chunk.toString('utf8')
         if (stderr.length > 4000) stderr = stderr.slice(-4000)
       })
-      proc.on('exit', () => {
+      proc.on('close', () => {
         clearTimeout(readyTimer)
         if (this.proc !== proc) return
         this.proc = null
@@ -995,7 +1014,7 @@ class WinAutomationWorker {
         }
         this.pending.clear()
         if (!ready) {
-          rejectReady(new Error(`WinAutomationWorker failed to start${stderr ? `: ${stderr.trim().slice(0, 240)}` : ''}`))
+          rejectReady(workerStartupError(stderr))
         }
       })
       proc.on('error', (err) => {
@@ -1386,10 +1405,17 @@ export async function openAllowedApp(appName: string): Promise<WinActionResult> 
   }
 }
 
-export async function openUrlInBrowser(url: string): Promise<WinActionResult> {
+export async function openUrlInBrowser(url: string, options?: { directOnly?: boolean }): Promise<WinActionResult> {
   const clean = url.trim()
   if (!/^https?:\/\//i.test(clean)) {
     return { ok: false, action: 'open_url', summary: 'Only http/https URLs are permitted.' }
+  }
+  if (options?.directOnly) {
+    const browser = resolveBrowserExecutable('chrome')
+    if (browser && await launchDetached(browser.path, [clean])) {
+      return { ok: true, action: 'open_url', summary: 'Opened ' + clean }
+    }
+    return { ok: false, action: 'open_url', summary: 'Could not open the link. Check the default browser in Windows Settings.' }
   }
   try {
     const res = await worker.call('open_url', { url: clean }, 8000)

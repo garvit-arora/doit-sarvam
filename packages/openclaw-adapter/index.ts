@@ -132,6 +132,27 @@ export function resolveWebsiteRequest(intent: string): URL | null {
   return URL.canParse(address) ? new URL(address) : null
 }
 
+function stripRequestOpening(intent: string): string {
+  return intent.trim().replace(/^(?:hey(?:\s+doit)?[,\s]+)?(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?/i, '')
+}
+
+export function resolveWebSearchQuery(intent: string): string | null {
+  const request = stripRequestOpening(intent)
+  const match = request.match(/^(?:(search(?:\s+(?:the web|the internet|online|google))?(?:\s+for)?|google|look up)|(find(?:\s+me)?|show me|give me|get me|recommend))\s+(.+)$/i)
+  if (!match || /\b(?:on|in)\s+(?:this (?:page|tab|window)|(?:(?:my|the) )?(?:pc|computer|downloads|documents|desktop)(?: folder)?)\b/i.test(request)) return null
+  const explicitlyOnline = /\b(?:online|on the (?:web|internet)|on google)\b/i.test(request)
+  if (!explicitlyOnline && /^\s*(?:(?:a|the|my)\s+)?(?:file|folder)\b/i.test(match[3])) return null
+  const query = match[3].replace(/\s+(?:online|on the (?:web|internet)|on google|please)[.!?]*$/i, '').trim()
+  if (match[2] && !explicitlyOnline && !/\b(?:notes|study material|tutorials?|resources|pdfs?)\b/i.test(query)) return null
+  return query || null
+}
+
+export function resolveEmailDraftRequest(intent: string): string | null {
+  const request = stripRequestOpening(intent)
+  const match = request.match(/^(?:write|compose|draft)\s+(?:(?:me|an?|the)\s+)*(?:e-?mail|mail)\b(.*)$/i)
+  return match ? match[1].trim() : null
+}
+
 function buildDeterministicSteps(intent: string): Array<{
   title: string
   description: string
@@ -151,6 +172,28 @@ function buildDeterministicSteps(intent: string): Array<{
       forceTool: 'win_open_url',
       usesDesktopControl: false,
       args: { url: website.href }
+    }]
+  }
+  const draft = resolveEmailDraftRequest(intent)
+  if (draft !== null) {
+    return [{
+      title: 'Draft email',
+      description: 'Prepare an email for the user to review.',
+      forceRoute: 'direct-api',
+      forceTool: 'win_compose_email',
+      usesDesktopControl: false,
+      args: { brief: draft }
+    }]
+  }
+  const searchQuery = resolveWebSearchQuery(intent)
+  if (searchQuery) {
+    return [{
+      title: 'Search the web',
+      description: 'Open web search results in the default browser.',
+      forceRoute: 'browser-mcp',
+      forceTool: 'win_open_url',
+      usesDesktopControl: false,
+      args: { url: 'https://www.google.com/search?q=' + encodeURIComponent(searchQuery), webSearch: true }
     }]
   }
 
@@ -387,22 +430,6 @@ function buildDeterministicSteps(intent: string): Array<{
       })
     }
     return steps
-  }
-
-  // Real browser search
-  const searchMatch = intent.match(/^(?:search(?:\s+for)?|google)\s+(.+)$/i)
-  if (searchMatch) {
-    const query = searchMatch[1].trim()
-    return [
-      {
-        title: `Search "${query.slice(0, 32)}"`,
-        description: `Open default browser to search for ${query}.`,
-        forceRoute: 'browser-mcp',
-        forceTool: 'win_open_url',
-        usesDesktopControl: false,
-        args: { url: `https://www.google.com/search?q=${encodeURIComponent(query)}` }
-      }
-    ]
   }
 
   // Real "type <text>" / "write <text>" -> instant ~18ms clipboard paste into active window (0 LLM delay!)

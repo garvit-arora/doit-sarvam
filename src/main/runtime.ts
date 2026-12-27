@@ -68,7 +68,7 @@ import {
 } from '../../packages/shared/voiceTurn'
 import { PolicyEngine } from '../../packages/policy-engine'
 import { WorkflowMemoryStore } from '../../packages/workflow-memory'
-import { planResponsibility, resolveWebsiteRequest } from '../../packages/openclaw-adapter'
+import { planResponsibility, resolveEmailDraftRequest, resolveWebSearchQuery, resolveWebsiteRequest } from '../../packages/openclaw-adapter'
 import { TaskEngine } from '../../packages/task-engine'
 import { DEFAULT_SHORTCUTS, registerDoitShortcuts } from './shortcuts'
 import { DoitWindowManager } from './windows'
@@ -182,6 +182,10 @@ export class DoitRuntime {
 
     this.taskEngine = new TaskEngine(this.freefall, {
       openWebsite: (url) => shell.openExternal(url),
+      openMailDraft: ({ to, subject, body }) => {
+        const address = encodeURIComponent(to).replace('%40', '@')
+        return shell.openExternal(`mailto:${address}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body.replace(/\r?\n/g, '\r\n'))}`)
+      },
       requestScreenConsent: () => this.requestScreenAccess(),
       onTaskUpdate: (task) => {
         if (task.status === 'RUNNING') {
@@ -452,7 +456,7 @@ export class DoitRuntime {
       }
     }
 
-    const companion = matchCompanionAction(clean)
+    const companion = resolveWebSearchQuery(clean) ? null : matchCompanionAction(clean)
     if (companion) {
       await this.runCompanionAction(companion, clean, source)
       return
@@ -752,8 +756,10 @@ export class DoitRuntime {
           continue
         }
 
+        const draftBrief = resolveEmailDraftRequest(next.text)
+        const directRequest = draftBrief !== null || Boolean(resolveWebsiteRequest(next.text) || resolveWebSearchQuery(next.text))
         const isFastChat =
-          /^(hi+|hello+|hey+|hii+|heyy+|yo+|namaste|namaskar|hola|sup|good\s+(morning|afternoon|evening)|what'?s\s+up|kaise\s+ho|kya\s+haal|how\s+are\s+you|who\s+are\s+you|what\s+can\s+you\s+do|can\s+you\s+hear\s+me|are\s+you\s+there|thank(s|\s+you)|ok(ay)?|cool|nice|great|awesome|bye|goodbye)\b/i.test(
+          !directRequest && /^(hi+|hello+|hey+|hii+|heyy+|yo+|namaste|namaskar|hola|sup|good\s+(morning|afternoon|evening)|what'?s\s+up|kaise\s+ho|kya\s+haal|how\s+are\s+you|who\s+are\s+you|what\s+can\s+you\s+do|can\s+you\s+hear\s+me|are\s+you\s+there|thank(s|\s+you)|ok(ay)?|cool|nice|great|awesome|bye|goodbye)\b/i.test(
             lower
           ) &&
           !/\b(open|launch|click|play|search|type|write|mail|email|gmail|apply|jobs|linkedin|resume|form|scroll|tab|screen|show\s+me|circle|point|notepad|chrome|youtube)\b/i.test(
@@ -784,13 +790,18 @@ export class DoitRuntime {
           Boolean(this.brain.lastDesktopIntent) && looksLikeFailedActionFollowUp(next.text)
 
         const isExplicitDesktopAction =
-          isRetryFollowUp || Boolean(resolveWebsiteRequest(next.text)) ||
+          isRetryFollowUp || directRequest ||
           /\b(start\s*menu|open\s+|launch\s+|start\s+|play\s+|click\s+|press\s+|scroll\s+|fill\s+|type\s+|write\s+|draft\s+|mail\s+|email\s+|gmail|search\s+|google\s+|youtube|apply\s+(?:to|for)|jobs?|linkedin|resume|cv|recruiter|assignment|deadline|organize|sort|screenshot|observe\s+screen|capture\s+screen|screen\s+dekho|on\s+my\s+screen|analyze\s+screen|analyse\s+screen|first\s+video|second\s+video|show\s+me\s+where|point\s+to|circle\s+|highlight\s+|notepad|chrome|tab|window|folder|file|kholo|khol\s+do|chalu\s+karo|downloads|documents|desktop|settings)\b/.test(
             lower
           )
 
         if (isRetryFollowUp) {
           desktopIntent = this.brain.lastDesktopIntent
+        }
+        if (draftBrief === '' && !isRetryFollowUp && (this.mode === 'drive' || this.mode === 'background')) {
+          const details = await this.askBrainQuestion('What should the email say?', 'Include who it is for and the main points.', true, [])
+          if (!details.approved || !details.value?.trim()) continue
+          desktopIntent = 'Draft an email ' + details.value.trim()
         }
 
         if (!isExplicitDesktopAction && this.sarvam.getConnectionState() === 'connected') {
@@ -895,7 +906,8 @@ export class DoitRuntime {
             summary
           )
           if (next.source === 'voice' || finished.status !== 'COMPLETED') {
-            void this.speakReply(summary)
+            const draftReady = finished.status === 'COMPLETED' && finished.steps[0]?.tool === 'win_compose_email'
+            void this.speakReply(draftReady ? 'Your email draft is ready for review.' : summary)
           }
         }
         if (finished.status === 'COMPLETED' && finished.steps.length >= 2 && this.lastSavableIntent) {

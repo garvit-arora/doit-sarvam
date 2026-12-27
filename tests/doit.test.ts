@@ -15,7 +15,7 @@ import {
   buildRealtimeSttUrl,
   parseRealtimeSttMessage
 } from '../packages/sarvam-provider/realtimeStt.ts'
-import { planResponsibility } from '../packages/openclaw-adapter/index.ts'
+import { planResponsibility, resolveWebSearchQuery } from '../packages/openclaw-adapter/index.ts'
 import { TaskEngine } from '../packages/task-engine/index.ts'
 import { WorkflowMemoryStore } from '../packages/workflow-memory/index.ts'
 import { verifyExternalIdentifier } from '../packages/verification/index.ts'
@@ -295,6 +295,62 @@ describe('DOIT Autonomous Personal Execution OS', () => {
       assert.equal((await engine.runTask(task)).status, 'COMPLETED')
     }
     assert.deepEqual(opened, ['https://www.scribd.com/', 'https://www.scribd.com/', 'https://scribd.com/', 'https://example.com/?x=1&y=2'])
+  })
+
+  it('opens web searches for study notes while preserving local file searches', async () => {
+    const opened: string[] = []
+    const engine = new TaskEngine(new FreefallAdapter(), {
+      onTaskUpdate: () => {},
+      onApprovalNeeded: () => {},
+      onCursorHint: () => {},
+      openWebsite: async (address) => { opened.push(address) },
+      requestScreenConsent: async () => { assert.fail('A web search must not use screen capture') }
+    })
+    const policy = new PolicyEngine()
+    const sarvam = new SarvamProvider({ apiKey: '' })
+    for (const intent of [
+      'Can you search for chemistry class 12 chapter 3 PDF notes?',
+      'Find me the best online notes for class 12 chemistry chapter 3'
+    ]) {
+      const task = await planResponsibility(intent, 'en-IN', 'text', sarvam, policy)
+      assert.equal(task.steps[0].tool, 'win_open_url')
+      const result = await engine.runTask(task)
+      assert.equal(result.status, 'COMPLETED')
+      assert.equal(result.spokenSummary, 'Opened web search results in your browser.')
+    }
+    assert.equal(opened.length, 2)
+    assert.ok(opened.every((address) => new URL(address).searchParams.get('q')?.includes('chapter 3')))
+    assert.equal(resolveWebSearchQuery('search for the file notes.pdf in my Downloads'), null)
+    assert.equal(resolveWebSearchQuery('search for notes in downloads'), null)
+    assert.equal(resolveWebSearchQuery('search for notes on this page'), null)
+    assert.equal(matchCompanionAction('find file notes.pdf')?.kind, 'files')
+  })
+
+  it('drafts an email without screen access and keeps the draft if Windows has no mail handler', async () => {
+    const sarvam = new SarvamProvider({ apiKey: 'test-fixture' })
+    sarvam.chat = async () => ({
+      content: JSON.stringify({ subject: 'Extension request', body: 'Could I have one extra day?' }),
+      model: 'test',
+      live: false
+    })
+    const drafts: Array<{ to: string; subject: string; body: string }> = []
+    const engine = new TaskEngine(new FreefallAdapter(), {
+      onTaskUpdate: () => {},
+      onApprovalNeeded: () => { assert.fail('An email draft must not send anything') },
+      onCursorHint: () => {},
+      requestScreenConsent: async () => { assert.fail('An email draft must not use screen capture') },
+      openMailDraft: async (draft) => {
+        drafts.push(draft)
+        throw new Error('No mail handler')
+      }
+    }, sarvam)
+    const task = await planResponsibility('Write an email to professor@example.com asking for an extension', 'en-IN', 'text', sarvam, new PolicyEngine())
+    assert.equal(task.steps[0].tool, 'win_compose_email')
+    const result = await engine.runTask(task)
+    assert.equal(result.status, 'COMPLETED')
+    assert.match(result.spokenSummary || '', /ready to copy/)
+    assert.match(result.spokenSummary || '', /Could I have one extra day/)
+    assert.deepEqual(drafts, [{ to: 'professor@example.com', subject: 'Extension request', body: 'Could I have one extra day?' }])
   })
 
   it('supports immediate stop & cancellation during awaiting approval', async () => {

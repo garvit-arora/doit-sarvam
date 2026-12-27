@@ -30,6 +30,7 @@ import type {
 
 export interface TaskEngineCallbacks {
   openWebsite?: (url: string) => Promise<void>
+  openMailDraft?: (draft: { to: string; subject: string; body: string }) => Promise<void>
   requestScreenConsent?: () => Promise<boolean>
   captureScreen?: typeof captureScreenBase64Png
   onTaskUpdate: (task: TaskRecord) => void
@@ -374,7 +375,47 @@ export class TaskEngine {
         // Try a directly resolved Windows browser if no default browser accepted the link.
       }
     }
-    return openUrlInBrowser(address)
+    return openUrlInBrowser(address, { directOnly: Boolean(this.callbacks.openWebsite) })
+  }
+
+  private async composeEmail(brief: string): Promise<{ ok: boolean; summary: string }> {
+    if (!brief) return { ok: false, summary: 'Tell me who the email is for and what it should say.' }
+    if (this.sarvam?.getConnectionState() !== 'connected') {
+      return { ok: false, summary: 'Connect DOIT to the internet to generate the email draft.' }
+    }
+
+    let draft: { subject: string; body: string }
+    try {
+      const result = await this.sarvam.chat([
+        {
+          role: 'system',
+          content: 'Draft an email in the requested language. Use only the details provided. Return JSON with string fields subject and body.'
+        },
+        { role: 'user', content: brief }
+      ], { fast: true, maxTokens: 650 })
+      const json = result.content.match(/\{[\s\S]*\}/)?.[0]
+      if (!json) throw new Error('Empty draft')
+      const parsed = JSON.parse(json)
+      if (typeof parsed.subject !== 'string' || typeof parsed.body !== 'string' || !parsed.body.trim()) {
+        throw new Error('Incomplete draft')
+      }
+      draft = { subject: parsed.subject.replace(/[\r\n]+/g, ' ').trim() || 'Email draft', body: parsed.body.trim() }
+    } catch {
+      return { ok: false, summary: 'I could not generate the email draft. Please try again.' }
+    }
+
+    const to = brief.match(/\bto\s+([A-Z\d._%+-]+@[A-Z\d.-]+\.[A-Z]{2,})\b/i)?.[1] || ''
+    let opened = false
+    if (this.callbacks.openMailDraft) {
+      try {
+        await this.callbacks.openMailDraft({ to, ...draft })
+        opened = true
+      } catch {
+        // Keep the draft available in DOIT if the OS cannot open a compose window.
+      }
+    }
+    const status = opened ? 'Opened your draft in the default mail app for review.' : 'Your draft is ready to copy into your mail app.'
+    return { ok: true, summary: `${status}\n\nSubject: ${draft.subject}\n\n${draft.body}` }
   }
 
   private async executeStep(
@@ -412,39 +453,9 @@ export class TaskEngine {
         ok = res.ok
         summary = res.summary
       } else if (step.tool === 'win_compose_email') {
-        const to = String(step.args.to || '')
-        const rawIntent = String(step.args.rawIntent || task.intent)
-        let subject = 'Quick note'
-        let body = ''
-        if (this.sarvam && this.sarvam.getConnectionState() === 'connected') {
-          try {
-            const drafted = await this.sarvam.chat(
-              [
-                {
-                  role: 'system',
-                  content:
-                    'Draft a concise, natural email from the user request. Return ONLY JSON: {"subject": string, "body": string}.'
-                },
-                { role: 'user', content: rawIntent }
-              ],
-              { fast: true, maxTokens: 400, temperature: 0.3 }
-            )
-            const match = drafted.content.match(/\{[\s\S]*\}/)
-            if (match) {
-              const parsed = JSON.parse(match[0]) as { subject?: string; body?: string }
-              if (parsed.subject) subject = parsed.subject
-              if (parsed.body) body = parsed.body
-            }
-          } catch {
-            // fall back cleanly
-          }
-        }
-        const url = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(to)}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`
-        const res = await openUrlInBrowser(url)
+        const res = await this.composeEmail(String(step.args.brief || ''))
         ok = res.ok
-        summary = res.ok
-          ? `Opened Gmail Compose${to ? ` to ${to}` : ''} — "${subject}". Review & press Send.`
-          : res.summary
+        summary = res.summary
       } else if (step.tool === 'win_ai_type') {
         const prompt = String(step.args.prompt || task.intent)
         const launchApp = String(step.args.launchApp || '')
@@ -499,7 +510,7 @@ export class TaskEngine {
       } else if (step.tool === 'win_open_url') {
         const res = await this.openWebsite(String(step.args.url || ''))
         ok = res.ok
-        summary = res.summary
+        summary = ok && step.args.webSearch ? 'Opened web search results in your browser.' : res.summary
       } else if (step.tool === 'win_type_text') {
         // Fast polling focus check instead of blind 1100ms sleep
         const targetProc = task.steps.find((s) => s.tool === 'win_open_app')?.args?.appName
