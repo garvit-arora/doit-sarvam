@@ -1,17 +1,17 @@
 const posts = [
   {
     image: '/media/code.jpg',
-    date: '13 May, 2025',
-    title: 'Why we keep one Windows helper running',
-    description: 'Starting a new PowerShell process for every click or screenshot added about 700 to 900 ms. Keeping one helper running cut window checks from 875 ms to 14 ms, and emergency key release from 768 ms to 36 ms.',
-    href: 'https://github.com/garvit-arora/doit-sarvam'
+    date: '27 December, 2026',
+    title: 'Web search and email drafts',
+    description: 'Search opens results in your default browser. Review an email draft in DOIT or open it in your default mail app. Both work independently of the Windows desktop helper.',
+    href: 'https://github.com/garvit-arora/doit-sarvam/releases/tag/v1.4.4'
   },
   {
-    image: '/media/email.jpg',
-    date: '2 April, 2025',
-    title: 'It uses Gmail the way you do',
-    description: 'DOIT does not jump in with a prefilled mail link. It opens Chrome, goes to Gmail, clicks Compose, fills in the recipient, subject, and message, then waits for you before Send.',
-    href: 'https://github.com/garvit-arora/doit-sarvam'
+    image: '/media/form.jpg',
+    date: '27 December, 2026',
+    title: 'Easier setup on Windows',
+    description: 'The dark welcome screen gives your microphone and screen separate controls. Grant screen access during a task to continue, or open Windows microphone settings from DOIT when Windows blocks access.',
+    href: 'https://github.com/garvit-arora/doit-sarvam/releases/tag/v1.4.3'
   }
 ]
 
@@ -20,7 +20,7 @@ export default function App() {
     <main className="section-frame">
       <div className="container">
         <section className="latest" aria-labelledby="latest-title">
-          <h1 id="latest-title">Engineering notes from DOIT</h1>
+          <h1 id="latest-title">What’s new in DOIT</h1>
           <ul className="posts">
             {posts.map((post) => (
               <li key={post.title}>
