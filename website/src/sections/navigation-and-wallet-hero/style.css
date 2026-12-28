@@ -23,6 +23,7 @@ nav{display:flex;align-items:center;justify-content:flex-end;flex:1;position:rel
 .navitem>a{display:flex;gap:8px;align-items:center}
 .chevron{width:6px;height:6px;border-bottom:2px solid;border-right:2px solid;transform:rotate(45deg);margin-top:-3px}
 .nav-actions{display:flex;gap:16px}
+.nav-store{white-space:nowrap}
 .small{height:32px;border-radius:24px;padding:0 15px;display:inline-flex;align-items:center;font-size:14px;font-weight:500}
 .dark{background:#171717;color:white}
 .light{background:#f6f4f0;color:#171717}
@@ -48,7 +49,7 @@ h1 span:nth-of-type(2){animation-delay:75ms}
 h1 span:nth-of-type(3){animation-delay:150ms}
 h1 span:nth-of-type(4){animation-delay:225ms}
 .hero-copy p{font-size:17px;line-height:26px;font-weight:500;color:#474645;margin:0}
-.hero-actions{display:flex;gap:16px;padding-top:16px;height:64px}
+.hero-actions{display:flex;justify-content:center;flex-wrap:wrap;gap:12px 16px;max-width:100%;padding-top:16px}
 .pill{height:48px;border-radius:30px;padding:0 22px;display:inline-flex;align-items:center;gap:12px;font-size:17px;font-weight:500;line-height:17px;transition:transform .15s,filter .15s}
 .pill:first-child{padding-right:24px}
 .art{position:absolute;top:0;left:50%;width:2400px;height:553.531px;transform:translateX(-50%)}
@@ -73,6 +74,7 @@ header{position:fixed;top:0;left:0;right:0;height:64px;padding:0 16px;background
 .navitems{display:none}
 .menu-toggle{display:flex}
 .nav-actions{align-items:center;gap:10px}
+.nav-store{display:none}
 .small{height:36px;padding:0 14px}
 .mobile-nav{display:flex;flex-direction:column;gap:2px;position:fixed;top:64px;left:0;right:0;bottom:0;background:#fff;z-index:39;padding:12px 16px 32px;overflow:auto}
 .mobile-nav p{margin:8px 0 6px;font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:#848281}
