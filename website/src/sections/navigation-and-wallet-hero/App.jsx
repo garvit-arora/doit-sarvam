@@ -3,8 +3,9 @@ import art from './source-art.json';
 import platform from './platform.html?raw';
 import './source-colors.css';
 import './platform.css';
-import {DOIT_DOWNLOAD_URL, DOIT_STORE_URL} from '../../download.js';
+import {DOIT_DOWNLOAD_URL} from '../../download.js';
 import Logo from '../../Logo.jsx';
+import MicrosoftStoreBadge from '../../MicrosoftStoreBadge.jsx';
 
 const FEATURES = [
   ['Control Windows', '#features'],
@@ -43,7 +44,7 @@ export default function App(){
           </div>
           <div className="nav-actions">
             <a className="small dark" href={DOIT_DOWNLOAD_URL}>Download</a>
-            <a className="small light nav-store" href={DOIT_STORE_URL}>Microsoft Store</a>
+            <MicrosoftStoreBadge className="nav-store"/>
             <button className={'menu-toggle'+(mobileOpen?' open':'')} type="button" aria-label={mobileOpen?'Close menu':'Open menu'} aria-expanded={mobileOpen} onClick={()=>setMobileOpen(v=>!v)}>
               <span/><span/><span/>
             </button>
@@ -54,7 +55,7 @@ export default function App(){
         <p>Features</p>
         {FEATURES.map(([label,href])=><a key={href} href={href} data-scroll-to={href} onClick={closeMobile}>{label}</a>)}
         <a className="mobile-resource" href="https://www.sarvam.ai" target="_blank" rel="noopener noreferrer" onClick={closeMobile}>Resources</a>
-        <a href={DOIT_STORE_URL} onClick={closeMobile}>Microsoft Store</a>
+        <MicrosoftStoreBadge onClick={closeMobile}/>
       </div>}
       <section id="join">
         <Artwork/>
@@ -63,7 +64,7 @@ export default function App(){
           <p>Speak in English, Hindi, or Hinglish.<br/>DOIT listens, then does the work on your screen.</p>
           <div className="hero-actions">
             <a className="pill dark" href={DOIT_DOWNLOAD_URL}><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M2 3.5L10.5 2.3V11.5H2V3.5ZM11.5 2.1L22 0.7V11.5H11.5V2.1ZM2 12.5H10.5V21.7L2 20.5V12.5ZM11.5 12.5H22V23.3L11.5 21.9V12.5Z"/></svg>Download</a>
-            <a className="pill light" href={DOIT_STORE_URL}>Microsoft Store</a>
+            <MicrosoftStoreBadge/>
           </div>
         </div>
       </section>

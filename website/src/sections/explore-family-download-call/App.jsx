@@ -1,7 +1,8 @@
 import {useEffect,useRef} from 'react';
 import illustration from './illustration';
 import motion from './motion.json';
-import {DOIT_DOWNLOAD_URL, DOIT_STORE_URL} from '../../download.js';
+import {DOIT_DOWNLOAD_URL} from '../../download.js';
+import MicrosoftStoreBadge from '../../MicrosoftStoreBadge.jsx';
 function Garden(){
  const ref=useRef(null);
  useEffect(()=>{
@@ -24,7 +25,7 @@ export default function App() {
      </div>
      <div className="download-actions">
       <a className="download" href={DOIT_DOWNLOAD_URL}><span><svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style={{marginRight:'8px',verticalAlign:'-2px'}}><path d="M2 3.5L10.5 2.3V11.5H2V3.5ZM11.5 2.1L22 0.7V11.5H11.5V2.1ZM2 12.5H10.5V21.7L2 20.5V12.5ZM11.5 12.5H22V23.3L11.5 21.9V12.5Z"/></svg>Download <svg width="18" height="15" viewBox="0 0 18 15" fill="none"><path fillRule="evenodd" clipRule="evenodd" d="M9.94417 0.373474L17.2534 7.49997L9.94417 14.6265L8.7225 13.3735L13.8492 8.37497H0L0 6.62497L13.8492 6.62497L8.7225 1.62647L9.94417 0.373474Z" fill="currentColor"/></svg></span></a>
-      <a className="download" href={DOIT_STORE_URL}><span>Microsoft Store</span></a>
+      <MicrosoftStoreBadge/>
      </div>
     </div>
    </div>

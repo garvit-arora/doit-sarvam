@@ -14,7 +14,7 @@
 h1,p{margin:0}
 h1{font-family:Family,sans-serif;font-size:44px;font-weight:500;line-height:48px;letter-spacing:-1.35px;color:#121212}
 p{font-size:17px;line-height:26px;letter-spacing:-.22px;font-weight:400}
-.download-actions{display:flex;flex-wrap:wrap;gap:4px 24px}
+.download-actions{display:flex;align-items:center;flex-wrap:wrap;gap:12px 24px}
 .download{display:block;text-decoration:none;font-weight:500}
 .download span{position:relative;display:inline-flex;align-items:center;gap:8px;color:var(--blue);margin:0 -12px;padding:8px 12px;border-radius:8px;font-size:17px;letter-spacing:-.44px;transition:background 100ms,transform 100ms;will-change:background,transform}
 .download span::before{content:'';position:absolute;inset:0;border-radius:inherit;background:currentColor;opacity:0;transition:opacity 100ms}

@@ -1,0 +1,15 @@
+.microsoft-store-badge {
+  display: inline-flex;
+  align-items: center;
+}
+
+.microsoft-store-badge img {
+  display: block;
+  width: auto;
+  height: 48px;
+}
+
+.microsoft-store-badge:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 4px;
+}
